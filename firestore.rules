@@ -126,5 +126,15 @@ service cloud.firestore {
         && isValidLeaderboardEntry(incoming());
       allow update, delete: if false;
     }
+
+    match /morse_leaderboard_entries/{entryId} {
+      allow get: if isValidId(entryId) && existing().isPublic == true;
+      allow list: if existing().isPublic == true;
+      allow create: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(entryId)
+        && isValidLeaderboardEntry(incoming());
+      allow update, delete: if false;
+    }
   }
 }

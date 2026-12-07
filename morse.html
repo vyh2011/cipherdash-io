@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CipherDash Morse — Morse Code Trainer &amp; Speedrun Arena</title>
+    <link rel="icon" type="image/png" href="favicon2.png" />
+    <meta
+      name="description"
+      content="Morse code cipher trainer and competitive 5-phrase speedrun arena."
+    />
+    <meta property="og:title" content="CipherDash Morse — Morse Code Trainer &amp; Speedrun Arena" />
+    <meta
+      property="og:description"
+      content="Morse code cipher trainer and competitive 5-phrase speedrun arena."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=JetBrains+Mono:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body class="theme-morse" data-cipher-mode="morse">
+    <div id="app-shell" class="app-shell game-canvas-bg theme-morse">
+      <div class="focus-ambient-layer" aria-hidden="true">
+        <div class="focus-orb focus-orb-1"></div>
+        <div class="focus-orb focus-orb-2"></div>
+        <div class="focus-orb focus-orb-3"></div>
+      </div>
+      <header id="app-header" class="app-header">
+        <div class="header-inner">
+          <div class="brand-switcher" data-brand-switcher>
+            <button type="button" id="brand-home-btn" class="brand-btn" aria-haspopup="true">
+              <svg aria-hidden="true" viewBox="0 0 28 28" class="brand-emblem" fill="none">
+                <rect
+                  x="2"
+                  y="2"
+                  width="24"
+                  height="24"
+                  rx="7"
+                  fill="#16A34A"
+                  stroke="#4ADE80"
+                  stroke-width="2"
+                />
+                <circle cx="9.2" cy="10.5" r="2" fill="#FFFFFF" />
+                <rect x="13.2" y="8.8" width="7.6" height="3.4" rx="1.7" fill="#86EFAC" />
+                <rect x="7.2" y="15.8" width="7.6" height="3.4" rx="1.7" fill="#FFFFFF" />
+                <circle cx="18.8" cy="17.5" r="2" fill="#86EFAC" />
+              </svg>
+              <span class="brand-wordmark"
+                ><strong class="brand-cipherdash-bold">CipherDash</strong>
+                <span class="brand-morse-mono">Morse</span></span
+              >
+            </button>
+            <div class="brand-switch-drawer" aria-label="Switch to CipherDash.IO">
+              <a
+                href="./index.html"
+                class="brand-switch-option is-io-target"
+                data-brand-switch-link="a1z26"
+              >
+                <svg aria-hidden="true" viewBox="0 0 28 28" class="brand-emblem" fill="none">
+                  <rect
+                    x="2"
+                    y="2"
+                    width="24"
+                    height="24"
+                    rx="7"
+                    fill="#2563EB"
+                    stroke="#60A5FA"
+                    stroke-width="2"
+                  />
+                  <path
+                    d="M9 17.5H19"
+                    stroke="#38BDF8"
+                    stroke-width="2.5"
+                    stroke-linecap="round"
+                  />
+                  <path
+                    d="M11.5 13.5L14 8.5L16.5 13.5"
+                    stroke="#FFFFFF"
+                    stroke-width="2.2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path
+                    d="M12.2 12.2H15.8"
+                    stroke="#FFFFFF"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                <span class="brand-switch-label">CipherDash.IO</span>
+              </a>
+            </div>
+          </div>
+
+          <nav aria-label="Primary Modes" class="header-nav">
+            <button
+              type="button"
+              class="nav-link is-active"
+              data-nav-mode="train"
+              aria-current="page"
+            >
+              Train
+            </button>
+            <button type="button" class="nav-link" data-nav-mode="speedrun">Speedrun</button>
+            <button type="button" class="nav-link" data-nav-mode="leaderboard">Leaderboard</button>
+          </nav>
+
+          <div id="header-cta-wrap" class="header-cta-wrap">
+            <button
+              type="button"
+              id="header-signin-btn"
+              class="header-signin-btn"
+              aria-label="Sign in with Google"
+            >
+              <span class="desktop-only">Sign in with Google</span>
+              <span class="mobile-only">Sign in</span>
+            </button>
+            <button type="button" id="header-cta-btn" class="header-cta-btn">
+              Join Game
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main id="app-main" class="app-main"></main>
+    </div>
+
+    <div id="modal-root"></div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

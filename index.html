@@ -33,40 +33,70 @@
       </div>
       <header id="app-header" class="app-header">
         <div class="header-inner">
-          <button type="button" id="brand-home-btn" class="brand-btn">
-            <svg aria-hidden="true" viewBox="0 0 28 28" class="brand-emblem" fill="none">
-              <rect
-                x="2"
-                y="2"
-                width="24"
-                height="24"
-                rx="7"
-                fill="#2563EB"
-                stroke="#60A5FA"
-                stroke-width="2"
-              />
-              <path
-                d="M9 17.5H19"
-                stroke="#38BDF8"
-                stroke-width="2.5"
-                stroke-linecap="round"
-              />
-              <path
-                d="M11.5 13.5L14 8.5L16.5 13.5"
-                stroke="#FFFFFF"
-                stroke-width="2.2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-              <path
-                d="M12.2 12.2H15.8"
-                stroke="#FFFFFF"
-                stroke-width="2"
-                stroke-linecap="round"
-              />
-            </svg>
-            <span>CipherDash.IO</span>
-          </button>
+          <div class="brand-switcher" data-brand-switcher>
+            <button type="button" id="brand-home-btn" class="brand-btn" aria-haspopup="true">
+              <svg aria-hidden="true" viewBox="0 0 28 28" class="brand-emblem" fill="none">
+                <rect
+                  x="2"
+                  y="2"
+                  width="24"
+                  height="24"
+                  rx="7"
+                  fill="#2563EB"
+                  stroke="#60A5FA"
+                  stroke-width="2"
+                />
+                <path
+                  d="M9 17.5H19"
+                  stroke="#38BDF8"
+                  stroke-width="2.5"
+                  stroke-linecap="round"
+                />
+                <path
+                  d="M11.5 13.5L14 8.5L16.5 13.5"
+                  stroke="#FFFFFF"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+                <path
+                  d="M12.2 12.2H15.8"
+                  stroke="#FFFFFF"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <span>CipherDash.IO</span>
+            </button>
+            <div class="brand-switch-drawer" aria-label="Switch to CipherDash Morse">
+              <a
+                href="./morse.html"
+                class="brand-switch-option is-morse-target"
+                data-brand-switch-link="morse"
+              >
+                <svg aria-hidden="true" viewBox="0 0 28 28" class="brand-emblem" fill="none">
+                  <rect
+                    x="2"
+                    y="2"
+                    width="24"
+                    height="24"
+                    rx="7"
+                    fill="#16A34A"
+                    stroke="#4ADE80"
+                    stroke-width="2"
+                  />
+                  <circle cx="9.2" cy="10.5" r="2" fill="#FFFFFF" />
+                  <rect x="13.2" y="8.8" width="7.6" height="3.4" rx="1.7" fill="#86EFAC" />
+                  <rect x="7.2" y="15.8" width="7.6" height="3.4" rx="1.7" fill="#FFFFFF" />
+                  <circle cx="18.8" cy="17.5" r="2" fill="#86EFAC" />
+                </svg>
+                <span class="brand-switch-label"
+                  ><strong class="brand-cipherdash-bold">CipherDash</strong>
+                  <span class="brand-morse-mono">Morse</span></span
+                >
+              </a>
+            </div>
+          </div>
 
           <nav aria-label="Primary Modes" class="header-nav">
             <button

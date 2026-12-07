@@ -1,8 +1,10 @@
 import { ALPHABET } from './a1z26.js';
 import { ICONS } from './icons.js';
+import { MORSE_LANDMARKS, letterToMorse } from './morse.js';
 
 const VOWELS = new Set(['A', 'E', 'I', 'O', 'U']);
 const LANDMARK_LETTERS = new Set(['A', 'E', 'J', 'M', 'O', 'T', 'Z']);
+const MORSE_LANDMARK_SET = new Set(MORSE_LANDMARKS);
 const SPARK_COLORS = ['is-emerald', 'is-sky', 'is-blue', 'is-amber'];
 
 export function spawnSparkBurst(hostEl, count = 10) {
@@ -44,19 +46,22 @@ export function createUnderlineBoard(container, config = {}) {
     size = 'compact',
     testId = '',
     numberTestId = '',
+    cipherMode = 'a1z26',
   } = config;
 
   const isSingle = size === 'single';
   const isArena = size === 'arena';
   const isLarge = size === 'large' || isArena;
+  const isMorse = cipherMode === 'morse';
   const sizeClass = `size-${size}`;
+  const modeClass = isMorse ? ' is-morse' : '';
 
   const frame = document.createElement('div');
-  frame.className = `cipher-unselectable cipher-board-frame ${sizeClass}`;
+  frame.className = `cipher-unselectable cipher-board-frame ${sizeClass}${modeClass}`;
   attachAntiCopyGuards(frame);
 
   const wordsRoot = document.createElement('div');
-  wordsRoot.className = `cipher-unselectable cipher-board-words ${sizeClass}`;
+  wordsRoot.className = `cipher-unselectable cipher-board-words ${sizeClass}${modeClass}`;
   if (testId) wordsRoot.dataset.testid = testId;
   frame.appendChild(wordsRoot);
 
@@ -122,7 +127,7 @@ export function createUnderlineBoard(container, config = {}) {
       word.letters.forEach((tok) => {
         const slotEl = document.createElement('div');
         slotEl.dataset.slotIndex = String(tok.charIndex);
-        slotEl.className = `cipher-slot ${sizeClass}`;
+        slotEl.className = `cipher-slot ${sizeClass}${modeClass}`;
 
         const letterBoxEl = document.createElement('div');
         letterBoxEl.className = `cipher-letter-box ${sizeClass}`;
@@ -132,7 +137,7 @@ export function createUnderlineBoard(container, config = {}) {
 
         const numEl = document.createElement('span');
         if (numberTestId) numEl.dataset.testid = numberTestId;
-        numEl.className = `cipher-number ${sizeClass}`;
+        numEl.className = `cipher-number ${sizeClass}${modeClass}`;
         numEl.textContent = String(tok.num);
 
         slotEl.appendChild(letterBoxEl);
@@ -260,33 +265,45 @@ export function createUnderlineBoard(container, config = {}) {
 
 export function renderAlphabetReferenceBar(
   container,
-  { activeLetter = null, highlightEnabled = false, showLandmarks = false, letterStats = {}, onSelectLetter }
+  {
+    activeLetter = null,
+    highlightEnabled = false,
+    showLandmarks = false,
+    letterStats = {},
+    cipherMode = 'a1z26',
+    onSelectLetter,
+  }
 ) {
+  const isMorse = cipherMode === 'morse';
   let section = container.querySelector('[data-testid="train-reference-bar"]');
   if (!section) {
     container.innerHTML = `
-      <section aria-label="A1Z26 Alphabet Reference Key" data-testid="train-reference-bar" class="ref-bar">
+      <section aria-label="${isMorse ? 'Morse Code Reference Key' : 'A1Z26 Alphabet Reference Key'}" data-testid="train-reference-bar" class="ref-bar ${isMorse ? 'is-morse' : ''}">
         <div class="ref-bar-header">
           <div class="ref-bar-title-row">
-            <span class="ref-bar-title">A1Z26 Key</span>
+            <span class="ref-bar-title">${isMorse ? 'Morse Key' : 'A1Z26 Key'}</span>
             <span aria-hidden="true">·</span>
             <span>Click a tile or press key</span>
           </div>
-          <div class="ref-bar-landmarks-note hidden">Sky rings mark anchors (A, E, J, M, O, T, Z)</div>
+          <div class="ref-bar-landmarks-note hidden">${
+            isMorse
+              ? 'Rings mark anchors (E, T, A, N, M, S, O)'
+              : 'Sky rings mark anchors (A, E, J, M, O, T, Z)'
+          }</div>
         </div>
-        <div class="ref-grid"></div>
+        <div class="ref-grid ${isMorse ? 'is-morse' : ''}"></div>
       </section>
     `;
     section = container.querySelector('[data-testid="train-reference-bar"]');
     const grid = section.querySelector('.ref-grid');
     ALPHABET.forEach((letter, idx) => {
-      const num = idx + 1;
+      const codeLabel = isMorse ? letterToMorse(letter) : idx + 1;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.dataset.letter = letter;
-      btn.className = 'ref-tile';
+      btn.className = `ref-tile${isMorse ? ' is-morse' : ''}`;
       btn.innerHTML = `
-        <span class="ref-tile-num">${num}</span>
+        <span class="ref-tile-num${isMorse ? ' is-morse' : ''}">${codeLabel}</span>
         <span class="ref-tile-letter">${letter}</span>
         <span aria-label="Needs practice" class="ref-tile-miss hidden">miss</span>
       `;
@@ -305,19 +322,20 @@ export function renderAlphabetReferenceBar(
   const landmarksNote = section.querySelector('.ref-bar-landmarks-note');
   landmarksNote.classList.toggle('hidden', !showLandmarks);
 
+  const landmarkSet = isMorse ? MORSE_LANDMARK_SET : LANDMARK_LETTERS;
   const buttons = section.querySelectorAll('.ref-tile');
   buttons.forEach((btn) => {
     const letter = btn.dataset.letter;
-    const num = ALPHABET.indexOf(letter) + 1;
+    const codeLabel = isMorse ? letterToMorse(letter) : ALPHABET.indexOf(letter) + 1;
     const isHighlighted = highlightEnabled && activeLetter === letter;
-    const isLandmark = showLandmarks && LANDMARK_LETTERS.has(letter);
+    const isLandmark = showLandmarks && landmarkSet.has(letter);
     const stats = letterStats[letter];
     const errorRate = stats && stats.attempts >= 2 ? stats.mistakes / stats.attempts : 0;
     const needsPractice = errorRate >= 0.35;
 
     btn.setAttribute(
       'aria-label',
-      `Letter ${letter} equals ${num}${isHighlighted ? ', current target' : ''}`
+      `Letter ${letter} equals ${codeLabel}${isHighlighted ? ', current target' : ''}`
     );
     btn.classList.toggle('is-highlighted', isHighlighted);
     btn.classList.toggle('is-weak', !isHighlighted && needsPractice);

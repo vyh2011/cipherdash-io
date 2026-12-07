@@ -29,6 +29,7 @@ function getInitialRoute() {
 }
 
 function initApp() {
+  const cipherMode = document.body?.dataset?.cipherMode === 'morse' ? 'morse' : 'a1z26';
   const appShellEl = document.getElementById('app-shell');
   const headerEl = document.getElementById('app-header');
   const mainEl = document.getElementById('app-main');
@@ -124,7 +125,7 @@ function initApp() {
     globalError = null;
     paintActiveLeaderboard();
     try {
-      const entries = await fetchGlobalLeaderboardEntries(50);
+      const entries = await fetchGlobalLeaderboardEntries(50, cipherMode);
       globalLeaderboard = entries;
       globalError = null;
     } catch {
@@ -167,6 +168,7 @@ function initApp() {
       onRefresh: refreshLeaderboard,
       onStartSpeedrun: () => setMode('speedrun', { autoStartSpeedrun: true }),
       compact: false,
+      cipherMode,
     });
   }
 
@@ -188,6 +190,7 @@ function initApp() {
 
     if (mode === 'train') {
       cleanupCurrentView = mountTrainMode(mainEl, {
+        cipherMode,
         onResetUserData: () => {
           recentEntryId = null;
           savePlayerName('');
@@ -195,6 +198,7 @@ function initApp() {
       });
     } else if (mode === 'speedrun') {
       const ctrl = mountSpeedrunMode(mainEl, {
+        cipherMode,
         getLeaderboardState,
         onRefreshLeaderboard: refreshLeaderboard,
         onLeaderboardUpdated: ({ globalEntries, newId }) => {

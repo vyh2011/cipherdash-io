@@ -33,11 +33,22 @@ import {
 } from '../js/dictionary.js';
 import {
   extractGoogleFirstName,
+  getLeaderboardCollection,
   sanitizeLeaderboardPayload,
   sanitizeLetterAvgMs,
 } from '../js/globalLeaderboard.js';
 import {
+  MORSE_ALPHABET_MAP,
+  decodeMorse,
+  encodeMorse,
+  letterToMorse,
+  morseToLetter,
+  parseMorseWords,
+  pickNextMorseTrainingLetter,
+} from '../js/morse.js';
+import {
   generateRoomCode,
+  getRoomTopicPrefix,
   normalizeRoomCode,
   sanitizePlayerHandle,
   validateRemoteRacePhrases,
@@ -389,4 +400,72 @@ test('resolveRaceOutcome always produces a winner and loser without ties', () =>
     resolveRaceOutcome({ selfMs: 12000, oppMs: 12000, selfId: 'b', oppId: 'a', oppFinishedFirst: false }),
     'loss'
   );
+});
+
+test('Morse alphabet mapping, encoding, decoding, and word parsing work across A-Z', () => {
+  assert.equal(Object.keys(MORSE_ALPHABET_MAP).length, 26);
+  for (const ch of ALPHABET) {
+    const code = letterToMorse(ch);
+    assert.ok(code && /^[·−]{1,4}$/.test(code), `Invalid Morse code for ${ch}: ${code}`);
+    assert.equal(morseToLetter(code), ch);
+    assert.equal(morseToLetter(code.replace(/·/g, '.').replace(/−/g, '-')), ch);
+  }
+  assert.equal(letterToMorse('1'), null);
+  assert.equal(morseToLetter('........'), null);
+
+  const encoded = encodeMorse('SOS CAB');
+  assert.equal(encoded, '··· −−− ···  /  −·−· ·− −···');
+  assert.equal(decodeMorse(encoded), 'SOS CAB');
+  assert.equal(decodeMorse('... --- ... / -.-. .- -...'), 'SOS CAB');
+
+  const words = parseMorseWords('SOS CAB');
+  assert.equal(words.length, 2);
+  assert.deepEqual(
+    words[0].letters.map((l) => [l.letter, l.code, l.num, l.charIndex]),
+    [
+      ['S', '···', '···', 0],
+      ['O', '−−−', '−−−', 1],
+      ['S', '···', '···', 2],
+    ]
+  );
+  assert.deepEqual(
+    words[1].letters.map((l) => [l.letter, l.code, l.charIndex]),
+    [
+      ['C', '−·−·', 4],
+      ['A', '·−', 5],
+      ['B', '−···', 6],
+    ]
+  );
+
+  const next = pickNextMorseTrainingLetter({ range: 'landmarks', previousLetter: 'E', rng: () => 0 });
+  assert.equal(next, 'T');
+});
+
+test('Morse training, 80-letter speedrun generation, room topic, and leaderboard collection are properly isolated', () => {
+  const trainBatch = synthesizeTrainPhrases({ count: 4, wordCount: 3, difficulty: 'beginner', cipherMode: 'morse' });
+  assert.equal(trainBatch.length, 4);
+  for (const item of trainBatch) {
+    assert.equal(decodeMorse(item.cipher), item.plain);
+    assert.equal(decodeA1Z26(item.cipher), '');
+  }
+
+  const speedrunBatch = synthesizeSpeedrunPhrases(Math.random, 'morse');
+  assert.equal(speedrunBatch.length, SPEEDRUN_PHRASE_COUNT);
+  assert.equal(countSessionLetters(speedrunBatch), SPEEDRUN_TOTAL_LETTERS);
+  assert.equal(validateSpeedrunPhrases(speedrunBatch.map((p) => p.plain)).valid, true);
+  for (const phrase of speedrunBatch) {
+    assert.equal(decodeMorse(phrase.cipher), phrase.plain);
+  }
+
+  const remoteValidated = validateRemoteRacePhrases(
+    speedrunBatch.map((p) => ({ plain: p.plain })),
+    'morse'
+  );
+  assert.ok(remoteValidated);
+  assert.equal(remoteValidated[0].cipher, encodeMorse(speedrunBatch[0].plain));
+
+  assert.equal(getLeaderboardCollection('a1z26'), 'leaderboard_entries');
+  assert.equal(getLeaderboardCollection('morse'), 'morse_leaderboard_entries');
+  assert.notEqual(getRoomTopicPrefix('a1z26'), getRoomTopicPrefix('morse'));
+  assert.match(getRoomTopicPrefix('morse'), /morse/);
 });

@@ -5,6 +5,7 @@ import {
   letterToNumber,
 } from './a1z26.js';
 import { ICONS } from './icons.js';
+import { letterToMorse } from './morse.js';
 
 function escapeHtml(str) {
   return String(str)
@@ -22,13 +23,14 @@ function closeRunStatsModal() {
   }
 }
 
-export function openRunStatsModal(entry, rank = null) {
+export function openRunStatsModal(entry, rank = null, cipherMode = 'a1z26') {
   if (!entry) return;
   const modalRoot = document.getElementById('modal-root');
   if (!modalRoot) return;
 
   closeRunStatsModal();
 
+  const isMorse = cipherMode === 'morse';
   const letterAvgMs = entry.letterAvgMs && typeof entry.letterAvgMs === 'object' ? entry.letterAvgMs : null;
   const heatmap = computeLetterHeatmapColors(letterAvgMs);
   const formattedDate = new Date(entry.createdAt).toLocaleString(undefined, {
@@ -49,7 +51,7 @@ export function openRunStatsModal(entry, rank = null) {
 
   const timedLetters = ALPHABET.map((letter) => ({
     letter,
-    num: letterToNumber(letter),
+    codeLabel: isMorse ? letterToMorse(letter) : String(letterToNumber(letter)),
     avgMs: heatmap[letter]?.avgMs ?? null,
     heat: heatmap[letter],
   })).filter((item) => item.avgMs !== null);
@@ -70,23 +72,30 @@ export function openRunStatsModal(entry, rank = null) {
         : Math.round((sortedByFastest[mid - 1].avgMs + sortedByFastest[mid].avgMs) / 2);
 
   const tilesHtml = ALPHABET.map((letter) => {
-    const num = letterToNumber(letter);
+    const codeLabel = isMorse ? letterToMorse(letter) : letterToNumber(letter);
     const tile = heatmap[letter];
     const hasMs = tile && tile.avgMs !== null;
     const msLabel = hasMs ? `${tile.avgMs} ms` : '—';
-    const tileStyle =
-      tile && tile.level !== 'none'
-        ? `background-color:${tile.bg};border-color:${tile.border};color:${tile.text};`
-        : '';
-    const subStyle = tile && tile.level !== 'none' ? `color:${tile.subText};` : '';
+    let tileStyle = '';
+    let subStyle = '';
+    if (tile && tile.level !== 'none') {
+      if (tile.level === 'normal') {
+        tileStyle =
+          'background-color:var(--bg-soft);border-color:var(--border-card);color:var(--text-primary);';
+        subStyle = 'color:var(--text-secondary);';
+      } else {
+        tileStyle = `background-color:${tile.bg};border-color:${tile.border};color:${tile.text};`;
+        subStyle = `color:${tile.subText};`;
+      }
+    }
 
     return `
       <div
-        class="ref-tile run-stats-az-tile ${tile?.level ? `is-heat-${tile.level}` : ''}"
+        class="ref-tile run-stats-az-tile ${isMorse ? 'is-morse' : ''} ${tile?.level ? `is-heat-${tile.level}` : ''}"
         style="${tileStyle}"
-        title="${hasMs ? `${letter} (${num}): ${tile.avgMs} ms avg` : `${letter} (${num}): not recorded`}"
+        title="${hasMs ? `${letter} (${codeLabel}): ${tile.avgMs} ms avg` : `${letter} (${codeLabel}): not recorded`}"
       >
-        <span class="ref-tile-num" style="${subStyle}">${num}</span>
+        <span class="ref-tile-num ${isMorse ? 'is-morse' : ''}" style="${subStyle}">${codeLabel}</span>
         <span class="ref-tile-letter">${letter}</span>
         <span class="run-stats-tile-ms tabular-nums" style="${subStyle}">${msLabel}</span>
       </div>
@@ -146,7 +155,7 @@ export function openRunStatsModal(entry, rank = null) {
               ? '<p class="run-stats-legacy-note">Per-letter timing breakdown was not recorded for this earlier leaderboard run.</p>'
               : ''
           }
-          <div class="ref-grid run-stats-az-grid" data-testid="run-stats-az-grid">
+          <div class="ref-grid run-stats-az-grid ${isMorse ? 'is-morse' : ''}" data-testid="run-stats-az-grid">
             ${tilesHtml}
           </div>
           <div class="run-stats-heat-legend" aria-label="Speed color guide">
@@ -171,8 +180,8 @@ export function openRunStatsModal(entry, rank = null) {
                     .map(
                       (item) => `
                     <li class="run-stats-mini-row">
-                      <span><strong class="font-mono">${item.letter}</strong> (${item.num})</span>
-                      <span class="font-mono tabular-nums" style="font-weight:700;color:${item.heat.text};">${item.avgMs} ms</span>
+                      <span><strong class="font-mono">${item.letter}</strong> (${item.codeLabel})</span>
+                      <span class="font-mono tabular-nums" style="font-weight:700;color:${item.heat.level === 'normal' ? 'var(--text-primary)' : item.heat.text};">${item.avgMs} ms</span>
                     </li>
                   `
                     )
@@ -187,8 +196,8 @@ export function openRunStatsModal(entry, rank = null) {
                     .map(
                       (item) => `
                     <li class="run-stats-mini-row">
-                      <span><strong class="font-mono">${item.letter}</strong> (${item.num})</span>
-                      <span class="font-mono tabular-nums" style="font-weight:700;color:#059669;">${item.avgMs} ms</span>
+                      <span><strong class="font-mono">${item.letter}</strong> (${item.codeLabel})</span>
+                      <span class="font-mono tabular-nums" style="font-weight:700;color:var(--emerald-600);">${item.avgMs} ms</span>
                     </li>
                   `
                     )
@@ -247,8 +256,10 @@ export function renderLeaderboardView(
     compact = false,
     isLoading = false,
     error = null,
+    cipherMode = 'a1z26',
   }
 ) {
+  const isMorse = cipherMode === 'morse';
   const visibleEntries = compact ? entries.slice(0, 5) : entries.slice(0, 20);
 
   let bodyHtml = '';
@@ -256,23 +267,23 @@ export function renderLeaderboardView(
     bodyHtml = `
       <div class="leaderboard-empty">
         ${ICONS.refreshCw('icon icon-spin')}
-        <p class="mt-2 font-display" style="margin:0.5rem 0 0;font-size:0.875rem;font-weight:700;color:#0B2545;">
-          Loading global leaderboard…
+        <p class="mt-2 font-display" style="margin:0.5rem 0 0;font-size:0.875rem;font-weight:700;color:var(--text-primary);">
+          Loading ${isMorse ? 'Morse ' : ''}global leaderboard…
         </p>
-        <p style="margin:0.25rem 0 0;max-width:24rem;font-size:0.75rem;color:#3B5978;">
-          Fetching the fastest verified 80-letter speedruns.
+        <p style="margin:0.25rem 0 0;max-width:24rem;font-size:0.75rem;color:var(--text-secondary);">
+          Fetching the fastest verified 80-letter ${isMorse ? 'Morse code ' : ''}speedruns.
         </p>
       </div>
     `;
   } else if (visibleEntries.length === 0) {
     bodyHtml = `
       <div class="leaderboard-empty">
-        ${ICONS.trophy('#60A5FA')}
-        <p class="mt-2 font-display" style="margin:0.375rem 0 0;font-size:0.875rem;font-weight:700;color:#0B2545;">
-          No global speedrun times recorded yet
+        ${ICONS.trophy('var(--blue-400)')}
+        <p class="mt-2 font-display" style="margin:0.375rem 0 0;font-size:0.875rem;font-weight:700;color:var(--text-primary);">
+          No global ${isMorse ? 'Morse ' : ''}speedrun times recorded yet
         </p>
-        <p style="margin:0.25rem 0 0;max-width:24rem;font-size:0.75rem;color:#3B5978;">
-          Complete a 5-phrase, 80-letter speedrun while signed in with Google to claim #1 worldwide.
+        <p style="margin:0.25rem 0 0;max-width:24rem;font-size:0.75rem;color:var(--text-secondary);">
+          Complete a 5-phrase, 80-letter ${isMorse ? 'Morse code ' : ''}speedrun while signed in with Google to claim #1 worldwide.
         </p>
       </div>
     `;
@@ -302,7 +313,7 @@ export function renderLeaderboardView(
             <td class="col-rank tabular-nums">#${idx + 1}</td>
             <td class="col-player">
               ${escapeHtml(entry.playerName)}
-              ${isHighlighted ? '<span style="margin-left:0.25rem;font-size:0.75rem;font-weight:700;color:#1D4ED8;">(You)</span>' : ''}
+              ${isHighlighted ? '<span style="margin-left:0.25rem;font-size:0.75rem;font-weight:700;color:var(--blue-700);">(You)</span>' : ''}
             </td>
             <td class="col-time tabular-nums">${formatStopwatch(elapsedMs)}</td>
             <td class="col-metric tabular-nums">${speedCps.toFixed(2)} ch/s</td>
@@ -332,15 +343,21 @@ export function renderLeaderboardView(
     `;
   }
 
-  const titleText = compact ? 'Global Top Times' : 'Global Speedrun Leaderboard';
+  const titleText = compact
+    ? isMorse
+      ? 'Global Morse Top Times'
+      : 'Global Top Times'
+    : isMorse
+      ? 'Global Morse Speedrun Leaderboard'
+      : 'Global Speedrun Leaderboard';
 
   container.innerHTML = `
-    <section aria-label="Global Speedrun Leaderboard" class="game-card leaderboard-card">
+    <section aria-label="${titleText}" class="game-card leaderboard-card">
       <div class="leaderboard-header">
         <div style="min-width:0;">
           <h2 class="leaderboard-title">${titleText}</h2>
           <p class="leaderboard-subtitle ${compact ? 'desktop-only' : ''}">
-            5 balanced phrases · Full A–Z coverage · Click any run for stats
+            5 balanced ${isMorse ? 'Morse ' : ''}phrases · Full A–Z coverage · Click any run for stats
           </p>
         </div>
         <div class="leaderboard-actions">
@@ -372,7 +389,7 @@ export function renderLeaderboardView(
       const idx = Number(rowEl.dataset.lbRowIdx);
       const entry = visibleEntries[idx];
       if (entry) {
-        openRunStatsModal(entry, idx + 1);
+        openRunStatsModal(entry, idx + 1, cipherMode);
       }
     };
     rowEl.addEventListener('click', open);

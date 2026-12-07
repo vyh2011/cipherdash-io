@@ -1,4 +1,5 @@
 import { encodeA1Z26, normalizePhraseText, validateSpeedrunPhrases } from './a1z26.js';
+import { encodeMorse } from './morse.js';
 
 const MQTT_ESM_CDN = 'https://esm.run/mqtt';
 const BROKER_URLS = [
@@ -7,6 +8,11 @@ const BROKER_URLS = [
 ];
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_TOPIC_PREFIX = 'cipherdash/io/v1/rooms/';
+const MORSE_ROOM_TOPIC_PREFIX = 'cipherdash/morse/v1/rooms/';
+
+export function getRoomTopicPrefix(cipherMode = 'a1z26') {
+  return cipherMode === 'morse' ? MORSE_ROOM_TOPIC_PREFIX : ROOM_TOPIC_PREFIX;
+}
 
 let cachedMqttPromise = null;
 
@@ -53,7 +59,7 @@ export function sanitizePlayerHandle(raw, fallback = 'Player') {
   return cleaned || fallback;
 }
 
-export function validateRemoteRacePhrases(rawPhrases) {
+export function validateRemoteRacePhrases(rawPhrases, cipherMode = 'a1z26') {
   if (!Array.isArray(rawPhrases)) return null;
   const normalized = [];
   for (let i = 0; i < rawPhrases.length; i++) {
@@ -66,7 +72,7 @@ export function validateRemoteRacePhrases(rawPhrases) {
     normalized.push({
       id: typeof item?.id === 'string' ? item.id.slice(0, 32) : `race-p-${i + 1}`,
       plain,
-      cipher: encodeA1Z26(plain),
+      cipher: cipherMode === 'morse' ? encodeMorse(plain) : encodeA1Z26(plain),
       wordCount: words.length,
       letterCount,
     });
@@ -92,6 +98,7 @@ export async function connectRaceRoom({
   onEvent,
   onStatusChange,
   signal,
+  cipherMode = 'a1z26',
 }) {
   const code = normalizeRoomCode(roomCode);
   if (code.length < 4) {
@@ -100,7 +107,7 @@ export async function connectRaceRoom({
 
   const mqtt = await loadMqttSdk();
   const clientId = generateClientId();
-  const topic = `${ROOM_TOPIC_PREFIX}${code}`;
+  const topic = `${getRoomTopicPrefix(cipherMode)}${code}`;
   const seenKeys = new Set();
   const seenQueue = [];
   let seqCounter = 0;

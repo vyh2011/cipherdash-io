@@ -7,6 +7,7 @@ import {
 } from './a1z26.js';
 import { createUnderlineBoard, renderAlphabetReferenceBar } from './board.js';
 import { ICONS } from './icons.js';
+import { letterToMorse, parseMorseWords, pickNextMorseTrainingLetter } from './morse.js';
 import { playFeedbackTone } from './sound.js';
 import { loadLetterStats, saveLetterStats } from './storage.js';
 import { generateTrainBatch } from './wordGenerator.js';
@@ -32,50 +33,64 @@ function formatDrillTimer(ms) {
   return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}.${tenths}`;
 }
 
-const TRAIN_SETTING_ITEMS = [
-  {
-    key: 'autoAdvance',
-    label: 'Auto-advance on exact match',
-    description: 'Jump right into the next puzzle when solved.',
-  },
-  {
-    key: 'showActiveCursor',
-    label: 'Active slot cursor',
-    description: 'Highlight the current underline slot waiting for a key.',
-  },
-  {
-    key: 'showLandmarks',
-    label: 'Landmark anchors',
-    description: 'Show anchor cues (A, E, J, M, O, T, Z) on drills and key.',
-  },
-  {
-    key: 'highlightKeyTarget',
-    label: 'Highlight target in key',
-    description: 'Light up the current target letter in the A1Z26 key below.',
-  },
-  {
-    key: 'showVowelCues',
-    label: 'Vowel spotter cues',
-    description: 'Mark blank vowel slots with a subtle sky dot.',
-  },
-  {
-    key: 'autoSkipSpace',
-    label: 'Auto-skip word spaces',
-    description: 'Let letters jump across word gaps without pressing Space.',
-  },
-  {
-    key: 'showDrillTimer',
-    label: 'Live drill timer',
-    description: 'Show a live stopwatch counter for the current drill.',
-  },
-  {
-    key: 'strictMistakeReset',
-    label: 'Strict reset on mistake',
-    description: 'Reset current phrase progress back to zero on any wrong key.',
-  },
-];
+function buildSettingItems(isMorse) {
+  return [
+    {
+      key: 'autoAdvance',
+      label: 'Auto-advance on exact match',
+      description: 'Jump right into the next puzzle when solved.',
+    },
+    {
+      key: 'showActiveCursor',
+      label: 'Active slot cursor',
+      description: 'Highlight the current underline slot waiting for a key.',
+    },
+    {
+      key: 'showLandmarks',
+      label: 'Landmark anchors',
+      description: isMorse
+        ? 'Show anchor cues (E, T, A, N, M, S, O) on drills and key.'
+        : 'Show anchor cues (A, E, J, M, O, T, Z) on drills and key.',
+    },
+    {
+      key: 'highlightKeyTarget',
+      label: 'Highlight target in key',
+      description: isMorse
+        ? 'Light up the current target letter in the Morse key below.'
+        : 'Light up the current target letter in the A1Z26 key below.',
+    },
+    {
+      key: 'showVowelCues',
+      label: 'Vowel spotter cues',
+      description: 'Mark blank vowel slots with a subtle dot.',
+    },
+    {
+      key: 'autoSkipSpace',
+      label: 'Auto-skip word spaces',
+      description: 'Let letters jump across word gaps without pressing Space.',
+    },
+    {
+      key: 'showDrillTimer',
+      label: 'Live drill timer',
+      description: 'Show a live stopwatch counter for the current drill.',
+    },
+    {
+      key: 'strictMistakeReset',
+      label: 'Strict reset on mistake',
+      description: 'Reset current phrase progress back to zero on any wrong key.',
+    },
+  ];
+}
 
-export function mountTrainMode(container, { onResetUserData } = {}) {
+export function mountTrainMode(container, { cipherMode = 'a1z26', onResetUserData } = {}) {
+  const isMorse = cipherMode === 'morse';
+  const TRAIN_SETTING_ITEMS = buildSettingItems(isMorse);
+  const parseWordsForMode = (text) => (isMorse ? parseMorseWords(text) : parseCipherWords(text));
+  const getCodeForLetter = (letter) =>
+    isMorse ? (letterToMorse(letter) ?? '·') : (letterToNumber(letter) ?? 1);
+  const pickLetterForMode = (opts) =>
+    isMorse ? pickNextMorseTrainingLetter(opts) : pickNextTrainingLetter(opts);
+
   const state = {
     difficulty: 'letters',
     letterRange: 'all',
@@ -93,7 +108,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     },
     mobileSettingsOpen: false,
     isMuted: false,
-    currentLetter: pickNextTrainingLetter({ range: 'all' }),
+    currentLetter: pickLetterForMode({ range: 'all' }),
     singleLetterMatched: false,
     singleLetterHinted: false,
     lastWrongTyped: null,
@@ -113,7 +128,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     bestStreak: 0,
     totalAttempts: 0,
     correctAttempts: 0,
-    letterStats: loadLetterStats(),
+    letterStats: loadLetterStats(cipherMode),
   };
 
   let rejectionTimer = null;
@@ -322,7 +337,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         mistakes: current.mistakes + (isCorrect ? 0 : 1),
       },
     };
-    saveLetterStats(state.letterStats);
+    saveLetterStats(state.letterStats, cipherMode);
   }
 
   function getCurrentPhrase() {
@@ -348,18 +363,40 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     return nextChar >= 'A' && nextChar <= 'Z' ? nextChar : null;
   }
 
-  function getNearestLandmark(letterNum) {
+  function getNearestLandmark(letter) {
+    if (isMorse) {
+      const targetCode = getCodeForLetter(letter);
+      const firstSig = targetCode[0] || '·';
+      const anchors = [
+        { letter: 'E', code: '·' },
+        { letter: 'T', code: '−' },
+        { letter: 'A', code: '·−' },
+        { letter: 'N', code: '−·' },
+        { letter: 'M', code: '−−' },
+        { letter: 'S', code: '···' },
+        { letter: 'O', code: '−−−' },
+      ].filter((item) => item.letter !== letter);
+      const samePrefix = anchors.filter((item) => item.code[0] === firstSig);
+      const candidates = samePrefix.length > 0 ? samePrefix : anchors;
+      return candidates.reduce((best, item) =>
+        Math.abs(item.code.length - targetCode.length) <
+        Math.abs(best.code.length - targetCode.length)
+          ? item
+          : best
+      );
+    }
+    const letterNum = letterToNumber(letter) ?? 1;
     const landmarks = [
-      { letter: 'A', num: 1 },
-      { letter: 'E', num: 5 },
-      { letter: 'J', num: 10 },
-      { letter: 'M', num: 13 },
-      { letter: 'O', num: 15 },
-      { letter: 'T', num: 20 },
-      { letter: 'Z', num: 26 },
-    ].filter((item) => item.num !== letterNum);
+      { letter: 'A', code: 1 },
+      { letter: 'E', code: 5 },
+      { letter: 'J', code: 10 },
+      { letter: 'M', code: 13 },
+      { letter: 'O', code: 15 },
+      { letter: 'T', code: 20 },
+      { letter: 'Z', code: 26 },
+    ].filter((item) => item.code !== letterNum);
     return landmarks.reduce((best, item) =>
-      Math.abs(item.num - letterNum) < Math.abs(best.num - letterNum) ? item : best
+      Math.abs(item.code - letterNum) < Math.abs(best.code - letterNum) ? item : best
     );
   }
 
@@ -408,10 +445,18 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         <div class="pool-row">
           <label for="letter-pool-select" class="control-label">Letter Focus Pool</label>
           <select id="letter-pool-select" class="pool-select">
-            <option value="all" ${state.letterRange === 'all' ? 'selected' : ''}>All 26 Letters (1–26)</option>
-            <option value="1-13" ${state.letterRange === '1-13' ? 'selected' : ''}>First Half: A–M (1–13)</option>
-            <option value="14-26" ${state.letterRange === '14-26' ? 'selected' : ''}>Second Half: N–Z (14–26)</option>
-            <option value="landmarks" ${state.letterRange === 'landmarks' ? 'selected' : ''}>Landmarks (A, E, J, M, O, T, Z)</option>
+            <option value="all" ${state.letterRange === 'all' ? 'selected' : ''}>${
+              isMorse ? 'All 26 Letters (A–Z)' : 'All 26 Letters (1–26)'
+            }</option>
+            <option value="1-13" ${state.letterRange === '1-13' ? 'selected' : ''}>${
+              isMorse ? 'First Half: A–M' : 'First Half: A–M (1–13)'
+            }</option>
+            <option value="14-26" ${state.letterRange === '14-26' ? 'selected' : ''}>${
+              isMorse ? 'Second Half: N–Z' : 'Second Half: N–Z (14–26)'
+            }</option>
+            <option value="landmarks" ${state.letterRange === 'landmarks' ? 'selected' : ''}>${
+              isMorse ? 'Landmarks (E, T, A, N, M, S, O)' : 'Landmarks (A, E, J, M, O, T, Z)'
+            }</option>
             <option value="weakest" ${state.letterRange === 'weakest' ? 'selected' : ''}>
               Weakest Letters (${weakLetters.length > 0 ? weakLetters.join(', ') : 'All'})
             </option>
@@ -599,10 +644,11 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         size: 'single',
         testId: 'train-single-board',
         numberTestId: 'train-letter-number',
+        cipherMode,
       });
     }
 
-    const parsedWords = parseCipherWords(state.currentLetter);
+    const parsedWords = parseWordsForMode(state.currentLetter);
     singleBoardCtrl.setWords(parsedWords, {
       matchedCount: state.singleLetterMatched ? 1 : 0,
       rejection: state.rejection,
@@ -611,11 +657,11 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       isSolved: state.singleLetterMatched,
     });
 
-    const num = letterToNumber(state.currentLetter) ?? 1;
+    const codeLabel = getCodeForLetter(state.currentLetter);
     if (state.settings.showLandmarks) {
-      const lm = getNearestLandmark(num);
+      const lm = getNearestLandmark(state.currentLetter);
       el.landmarkReadout.classList.remove('hidden');
-      el.landmarkReadout.innerHTML = `Landmark anchor: <span class="landmark-value">${lm.letter} = ${lm.num}</span>`;
+      el.landmarkReadout.innerHTML = `Landmark anchor: <span class="landmark-value">${lm.letter} = ${lm.code}</span>`;
     } else {
       el.landmarkReadout.classList.add('hidden');
     }
@@ -623,7 +669,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     if (state.singleLetterMatched) {
       el.singleStatus.innerHTML = `
         <div class="status-text is-success animate-status-pop">
-          <span>Correct! ${num} = ${state.currentLetter}</span>
+          <span>Correct! ${codeLabel} = ${state.currentLetter}</span>
           ${
             !state.settings.autoAdvance
               ? '<button type="button" class="next-step-btn" data-next-letter-btn>Next Letter</button>'
@@ -638,7 +684,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     } else if (state.rejection) {
       el.singleStatus.innerHTML = `<p class="status-text is-error animate-status-shake">Rejected ${state.rejection.letter} — try another letter!</p>`;
     } else if (state.lastWrongTyped) {
-      el.singleStatus.innerHTML = `<p class="status-text is-error-soft">Not ${state.lastWrongTyped} — try matching ${num}</p>`;
+      el.singleStatus.innerHTML = `<p class="status-text is-error-soft">Not ${state.lastWrongTyped} — try matching ${codeLabel}</p>`;
     } else {
       el.singleStatus.innerHTML = `<p class="status-text">Awaiting keystroke…</p>`;
     }
@@ -654,7 +700,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         <div class="loading-box">
           ${ICONS.refreshCw('icon icon-spin')}
           <p class="loading-title">Generating ${state.wordCount}-word ${state.difficulty} drills…</p>
-          <p class="loading-sub">Setting up letter underlines with A1Z26 numbers below</p>
+          <p class="loading-sub">Setting up letter underlines with ${isMorse ? 'Morse signals' : 'A1Z26 numbers'} below</p>
         </div>
       `;
       return;
@@ -737,7 +783,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
 
       phraseBoardCtrl = createUnderlineBoard(
         el.phraseStage.querySelector('[data-phrase-board-mount]'),
-        { size: 'medium', testId: 'train-cipher-display' }
+        { size: 'medium', testId: 'train-cipher-display', cipherMode }
       );
     }
 
@@ -745,7 +791,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     counterEl.textContent = `Drill ${state.phraseIndex + 1} of ${state.phraseQueue.length}`;
 
     const nextChar = getNextExpectedChar();
-    const parsedWords = parseCipherWords(currentPhrase.plain);
+    const parsedWords = parseWordsForMode(currentPhrase.plain);
     phraseBoardCtrl.setWords(parsedWords, {
       matchedCount: state.phraseMatchedInput.length,
       rejection: state.rejection,
@@ -781,7 +827,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         '<span class="status-text is-info animate-status-pop" style="font-size:inherit;">Word complete · Press Spacebar for next word</span>';
     } else {
       const hintSuffix = state.revealedCount > 0 ? ` · Hints ${state.revealedCount}` : '';
-      statusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">Matched ${state.phraseMatchedInput.length} / ${currentPhrase.plain.length}${hintSuffix}</span>`;
+      statusEl.innerHTML = `<span class="tabular-nums" style="color:var(--text-secondary);">Matched ${state.phraseMatchedInput.length} / ${currentPhrase.plain.length}${hintSuffix}</span>`;
     }
   }
 
@@ -793,6 +839,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         (state.difficulty === 'letters' && state.singleLetterHinted),
       showLandmarks: state.settings.showLandmarks,
       letterStats: state.letterStats,
+      cipherMode,
       onSelectLetter: (letter) => {
         if (state.difficulty === 'letters') {
           handleSingleLetterGuess(letter);
@@ -830,6 +877,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
         wordCount: targetWordCount,
         difficulty: targetDifficulty,
         focusLetters: useWeakFocus ? getWeakLetters() : [],
+        cipherMode,
       });
 
       if (destroyed || fetchAbort !== controller) return;
@@ -857,7 +905,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
   function advanceLetter(nextRange = state.letterRange, prev = state.currentLetter) {
     clearAdvanceTimer();
     clearRejection();
-    state.currentLetter = pickNextTrainingLetter({
+    state.currentLetter = pickLetterForMode({
       range: nextRange,
       weakLetters: getWeakLetters(),
       previousLetter: prev,
@@ -1019,10 +1067,10 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
     state.phraseMatchedInput = '';
     state.phraseSolvedBanner = false;
     resetDrillClock();
-    saveLetterStats({});
+    saveLetterStats({}, cipherMode);
     onResetUserData?.();
     if (state.difficulty === 'letters') {
-      state.currentLetter = pickNextTrainingLetter({ range: 'all' });
+      state.currentLetter = pickLetterForMode({ range: 'all' });
     }
     renderSidebarControls();
     renderStage();

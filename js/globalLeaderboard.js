@@ -4,6 +4,11 @@ const FIREBASE_APP_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-ap
 const FIREBASE_AUTH_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 const FIREBASE_FIRESTORE_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const LEADERBOARD_COLLECTION = 'leaderboard_entries';
+const MORSE_LEADERBOARD_COLLECTION = 'morse_leaderboard_entries';
+
+export function getLeaderboardCollection(cipherMode = 'a1z26') {
+  return cipherMode === 'morse' ? MORSE_LEADERBOARD_COLLECTION : LEADERBOARD_COLLECTION;
+}
 
 export const OperationType = Object.freeze({
   CREATE: 'create',
@@ -285,11 +290,12 @@ function normalizeDocEntry(docSnap) {
   };
 }
 
-export async function fetchGlobalLeaderboardEntries(maxEntries = 50) {
+export async function fetchGlobalLeaderboardEntries(maxEntries = 50, cipherMode = 'a1z26') {
   const { auth, db, firestoreMod } = await getFirebaseRuntime();
+  const collectionName = getLeaderboardCollection(cipherMode);
   try {
     const q = firestoreMod.query(
-      firestoreMod.collection(db, LEADERBOARD_COLLECTION),
+      firestoreMod.collection(db, collectionName),
       firestoreMod.where('isPublic', '==', true),
       firestoreMod.limit(300)
     );
@@ -301,7 +307,7 @@ export async function fetchGlobalLeaderboardEntries(maxEntries = 50) {
       .slice(0, maxEntries);
     return entries;
   } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, LEADERBOARD_COLLECTION, auth);
+    handleFirestoreError(err, OperationType.LIST, collectionName, auth);
     return [];
   }
 }
@@ -320,6 +326,7 @@ export async function submitGlobalLeaderboardScore({
   totalLetters = SPEEDRUN_TOTAL_LETTERS,
   mode = 'solo',
   letterAvgMs = null,
+  cipherMode = 'a1z26',
 }) {
   const { auth, db, firestoreMod } = await getFirebaseRuntime();
   if (!auth.currentUser) {
@@ -340,10 +347,11 @@ export async function submitGlobalLeaderboardScore({
     letterAvgMs,
   });
 
+  const collectionName = getLeaderboardCollection(cipherMode);
   const entryId = makeFirestoreEntryId();
-  const docPath = `${LEADERBOARD_COLLECTION}/${entryId}`;
+  const docPath = `${collectionName}/${entryId}`;
   try {
-    await firestoreMod.setDoc(firestoreMod.doc(db, LEADERBOARD_COLLECTION, entryId), {
+    await firestoreMod.setDoc(firestoreMod.doc(db, collectionName, entryId), {
       ...payload,
       createdAt: firestoreMod.serverTimestamp(),
     });
@@ -351,7 +359,7 @@ export async function submitGlobalLeaderboardScore({
     handleFirestoreError(err, OperationType.CREATE, docPath, auth);
   }
 
-  const entries = await fetchGlobalLeaderboardEntries(50);
+  const entries = await fetchGlobalLeaderboardEntries(50, cipherMode);
   const rankIdx = entries.findIndex((item) => item.id === entryId);
   const rank = rankIdx >= 0 ? rankIdx + 1 : entries.length + 1;
   const savedEntry =

@@ -14,6 +14,7 @@ import {
   DICTIONARY_SET,
   getWordsForDifficulty,
 } from './dictionary.js';
+import { encodeMorse } from './morse.js';
 
 const MAIN_PHRASE_COUNT = SPEEDRUN_PHRASE_COUNT - 1;
 const MAX_FIRST_FOUR_LETTERS = SPEEDRUN_TOTAL_LETTERS - 6;
@@ -32,7 +33,11 @@ function makeId(prefix = 'phrase') {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function buildPhraseItem(rawPlain, prefix = 'phrase') {
+function encodeByMode(plain, cipherMode = 'a1z26') {
+  return cipherMode === 'morse' ? encodeMorse(plain) : encodeA1Z26(plain);
+}
+
+export function buildPhraseItem(rawPlain, prefix = 'phrase', cipherMode = 'a1z26') {
   const plain = normalizePhraseText(rawPlain);
   if (!plain) return null;
   const words = plain.split(' ').filter(Boolean);
@@ -41,7 +46,7 @@ export function buildPhraseItem(rawPlain, prefix = 'phrase') {
   return {
     id: makeId(prefix),
     plain,
-    cipher: encodeA1Z26(plain),
+    cipher: encodeByMode(plain, cipherMode),
     wordCount: words.length,
     letterCount,
   };
@@ -132,6 +137,7 @@ export function synthesizeTrainPhrases({
   difficulty = 'beginner',
   focusLetters = [],
   rng = Math.random,
+  cipherMode = 'a1z26',
 } = {}) {
   const safeCount = Math.min(10, Math.max(1, Number(count) || 5));
   const safeWordCount = Math.min(6, Math.max(1, Number(wordCount) || 2));
@@ -147,7 +153,7 @@ export function synthesizeTrainPhrases({
     guard++;
     const plain = buildUnrelatedPhrase(safeWordCount, difficulty, cleanFocus, rng);
     if (seen.has(plain)) continue;
-    const item = buildPhraseItem(plain, 'train');
+    const item = buildPhraseItem(plain, 'train', cipherMode);
     if (!item || item.wordCount !== safeWordCount) continue;
     seen.add(item.plain);
     items.push(item);
@@ -163,6 +169,7 @@ function buildExactLengthPhrase({
   excludedWords = new Set(),
   strictBestHits = false,
   rng = Math.random,
+  cipherMode = 'a1z26',
 }) {
   const minSingle = 3;
   const maxSingle = wordCount === 1 ? 13 : wordCount === 2 && targetLen > 18 ? 10 : 9;
@@ -242,7 +249,7 @@ function buildExactLengthPhrase({
     }
   }
 
-  return buildPhraseItem(words.join(' '), 'sr');
+  return buildPhraseItem(words.join(' '), 'sr', cipherMode);
 }
 
 function getPhraseSum(phrases) {
@@ -260,7 +267,7 @@ function getAllWordsSet(phrases, ignoreIdx = -1) {
   return words;
 }
 
-export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.random) {
+export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.random, cipherMode = 'a1z26') {
   const firstFour = [];
   const seen = new Set();
 
@@ -282,7 +289,7 @@ export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.r
     firstFour.push({
       id: item.id ?? makeId('sr'),
       plain,
-      cipher: encodeA1Z26(plain),
+      cipher: encodeByMode(plain, cipherMode),
       wordCount: words.length,
       letterCount,
     });
@@ -310,6 +317,7 @@ export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.r
       targetLetters: coverage.missing,
       excludedWords: getAllWordsSet(firstFour),
       rng,
+      cipherMode,
     });
     if (!candidate || seen.has(candidate.plain)) continue;
     seen.add(candidate.plain);
@@ -349,6 +357,7 @@ export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.r
         excludedWords: getAllWordsSet(firstFour, slot.idx),
         strictBestHits: true,
         rng,
+        cipherMode,
       });
       if (!candidate || seen.has(candidate.plain)) continue;
 
@@ -398,7 +407,7 @@ export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.r
             if (!rest) continue;
 
             const combinedWords = shuffleArray([anchorWord, ...rest.plain.split(' ')], rng);
-            const combined = buildPhraseItem(combinedWords.join(' '), 'sr');
+            const combined = buildPhraseItem(combinedWords.join(' '), 'sr', cipherMode);
             if (!combined || seen.has(combined.plain)) continue;
 
             const nextList = firstFour.map((p, idx) =>
@@ -432,6 +441,7 @@ export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.r
     wordCount: finalWordCount,
     excludedWords: getAllWordsSet(orderedFirstFour),
     rng,
+    cipherMode,
   });
 
   if (!finalPhrase) {
@@ -440,20 +450,21 @@ export function repairOrSynthesizeSpeedrunPhrases(seedPhrases = [], rng = Math.r
       wordCount: Math.max(1, Math.min(4, Math.floor(remainingLetters / 4))),
       excludedWords: new Set(),
       rng,
+      cipherMode,
     });
   }
 
   return [...orderedFirstFour, finalPhrase];
 }
 
-export function synthesizeSpeedrunPhrases(rng = Math.random) {
+export function synthesizeSpeedrunPhrases(rng = Math.random, cipherMode = 'a1z26') {
   for (let attempt = 0; attempt < 8; attempt++) {
-    const candidate = repairOrSynthesizeSpeedrunPhrases([], rng);
+    const candidate = repairOrSynthesizeSpeedrunPhrases([], rng, cipherMode);
     if (validateSpeedrunPhrases(candidate.map((p) => p.plain)).valid) {
       return candidate;
     }
   }
-  return repairOrSynthesizeSpeedrunPhrases([], rng);
+  return repairOrSynthesizeSpeedrunPhrases([], rng, cipherMode);
 }
 
 export async function generateTrainBatch({
@@ -461,6 +472,7 @@ export async function generateTrainBatch({
   wordCount = 2,
   difficulty = 'beginner',
   focusLetters = [],
+  cipherMode = 'a1z26',
 } = {}) {
   const safeCount = Math.min(10, Math.max(1, Number(count) || 5));
   const safeWordCount = Math.min(6, Math.max(1, Number(wordCount) || 2));
@@ -475,17 +487,18 @@ export async function generateTrainBatch({
       wordCount: safeWordCount,
       difficulty,
       focusLetters: cleanFocus,
+      cipherMode,
     }),
     model: 'dictionary',
   };
 }
 
-export async function generateSpeedrunSession() {
-  let selected = synthesizeSpeedrunPhrases();
+export async function generateSpeedrunSession({ cipherMode = 'a1z26' } = {}) {
+  let selected = synthesizeSpeedrunPhrases(Math.random, cipherMode);
 
   const finalValidation = validateSpeedrunPhrases(selected.map((p) => p.plain));
   if (!finalValidation.valid) {
-    selected = synthesizeSpeedrunPhrases();
+    selected = synthesizeSpeedrunPhrases(Math.random, cipherMode);
   }
 
   const finalCoverage = getAlphabetCoverage(selected.map((p) => p.plain));

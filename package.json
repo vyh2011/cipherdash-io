@@ -7,7 +7,7 @@
     "dev": "node server.mjs",
     "start": "node server.mjs",
     "build": "node -e \"console.log('Static HTML/CSS/JS ready for GitHub Pages')\"",
-    "lint": "node --check server.mjs js/a1z26.js js/app.js js/board.js js/dictionary.js js/globalLeaderboard.js js/icons.js js/leaderboardView.js js/raceClient.js js/sound.js js/speedrunMode.js js/storage.js js/trainMode.js js/wordGenerator.js tests/cipherdash.test.mjs",
+    "lint": "node --check server.mjs js/a1z26.js js/app.js js/board.js js/dictionary.js js/globalLeaderboard.js js/icons.js js/leaderboardView.js js/morse.js js/raceClient.js js/sound.js js/speedrunMode.js js/storage.js js/trainMode.js js/wordGenerator.js tests/cipherdash.test.mjs",
     "test": "node --test tests/cipherdash.test.mjs"
   },
   "devDependencies": {

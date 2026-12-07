@@ -25,6 +25,7 @@ import {
 } from './globalLeaderboard.js';
 import { ICONS } from './icons.js';
 import { renderLeaderboardView } from './leaderboardView.js';
+import { letterToMorse, parseMorseWords } from './morse.js';
 import {
   buildRoomInviteUrl,
   connectRaceRoom,
@@ -86,6 +87,7 @@ function createEmptyOpponent(id, name, beginnerMode = false) {
 export function mountSpeedrunMode(
   container,
   {
+    cipherMode = 'a1z26',
     getLeaderboardState,
     onRefreshLeaderboard,
     onLeaderboardUpdated,
@@ -97,6 +99,10 @@ export function mountSpeedrunMode(
     onFocusModeChange,
   }
 ) {
+  const isMorse = cipherMode === 'morse';
+  const parseWordsForMode = (text) => (isMorse ? parseMorseWords(text) : parseCipherWords(text));
+  const getCodeForLetter = (letter) =>
+    isMorse ? (letterToMorse(letter) ?? '·') : (letterToNumber(letter) ?? 1);
   const cleanInitialRoom = normalizeRoomCode(initialRoomCode);
   const initialTab =
     cleanInitialRoom.length >= 4
@@ -325,7 +331,7 @@ export function mountSpeedrunMode(
     const controller = new AbortController();
     preloadAbort = controller;
 
-    preloadPromise = generateSpeedrunSession()
+    preloadPromise = generateSpeedrunSession({ cipherMode })
       .then((data) => {
         if (destroyed || !isValidSpeedrunSession(data)) {
           return null;
@@ -526,7 +532,7 @@ export function mountSpeedrunMode(
           ? `
         <div class="stopwatch-right">
           <div class="speedrun-progress-meta tabular-nums">
-            <span style="font-weight:700;color:#0B2545;">
+            <span style="font-weight:700;color:var(--text-primary);">
               Phrase ${state.stage === 'COMPLETED' ? SPEEDRUN_PHRASE_COUNT : state.phraseIndex + 1} of ${SPEEDRUN_PHRASE_COUNT}
             </span>
             <span style="margin:0 0.375rem;" aria-hidden="true">·</span>
@@ -597,6 +603,7 @@ export function mountSpeedrunMode(
       error: lb.error,
       onRefresh: () => onRefreshLeaderboard?.(),
       compact: true,
+      cipherMode,
     });
   }
 
@@ -743,7 +750,7 @@ export function mountSpeedrunMode(
         oppMatchedInput.length < phraseObj.plain.length
           ? phraseObj.plain[oppMatchedInput.length]
           : null;
-      spectateBoardCtrl.setWords(parseCipherWords(phraseObj.plain), {
+      spectateBoardCtrl.setWords(parseWordsForMode(phraseObj.plain), {
         matchedCount: oppMatchedInput.length,
         rejection: opp.rejection || null,
         showActiveCursor: true,
@@ -753,17 +760,17 @@ export function mountSpeedrunMode(
       const statusEl = spectateHost.querySelector('[data-spectate-status]');
       if (statusEl) {
         if (!opp.connected) {
-          statusEl.innerHTML = '<span style="color:#DC2626;">Opponent disconnected</span>';
+          statusEl.innerHTML = '<span style="color:var(--red-600);">Opponent disconnected</span>';
         } else if (opp.rejection?.reason === 'need_space') {
           statusEl.innerHTML =
-            '<span style="color:#DC2626;">Waiting for Spacebar…</span>';
+            '<span style="color:var(--red-600);">Waiting for Spacebar…</span>';
         } else if (opp.rejection) {
-          statusEl.innerHTML = `<span style="color:#DC2626;">Missed ${escapeHtml(opp.rejection.letter)}</span>`;
+          statusEl.innerHTML = `<span style="color:var(--red-600);">Missed ${escapeHtml(opp.rejection.letter)}</span>`;
         } else if (nextExpected === ' ') {
           statusEl.innerHTML =
-            '<span style="color:#1D4ED8;">Word complete · Press Spacebar next</span>';
+            '<span style="color:var(--blue-700);">Word complete · Press Spacebar next</span>';
         } else {
-          statusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">${oppMatchedInput.length} / ${phraseObj.plain.length} matched</span>`;
+          statusEl.innerHTML = `<span class="tabular-nums" style="color:var(--text-secondary);">${oppMatchedInput.length} / ${phraseObj.plain.length} matched</span>`;
         }
       }
 
@@ -842,7 +849,7 @@ export function mountSpeedrunMode(
       if (spectateLayoutMode !== 'spectating' || !vsSlot.querySelector('[data-sr-spectate-window]')) {
         spectateLayoutMode = 'spectating';
         const beginnerPreviewChips = ALPHABET.map(
-          (l) => `<span class="spectate-mini-key"><b>${letterToNumber(l)}</b>${l}</span>`
+          (l) => `<span class="spectate-mini-key"><b>${getCodeForLetter(l)}</b>${l}</span>`
         ).join('');
 
         vsSlot.innerHTML = `
@@ -896,7 +903,7 @@ export function mountSpeedrunMode(
               </div>
               <div class="spectate-mini-footer">
                 <div data-spectate-status></div>
-                <span class="tabular-nums" style="color:#3B5978;" data-spectate-wordcount></span>
+                <span class="tabular-nums" style="color:var(--text-secondary);" data-spectate-wordcount></span>
               </div>
               <div class="spectate-beginner-strip ${opp.beginnerMode ? '' : 'hidden'}" data-spectate-beginner-strip>
                 <div class="spectate-beginner-label">Beginner Key Active</div>
@@ -908,7 +915,7 @@ export function mountSpeedrunMode(
 
         spectateBoardCtrl = createUnderlineBoard(
           vsSlot.querySelector('[data-spectate-board-mount]'),
-          { size: 'compact', testId: 'spectate-cipher-display' }
+          { size: 'compact', testId: 'spectate-cipher-display', cipherMode }
         );
         startSpectateClockLoop();
 
@@ -993,7 +1000,7 @@ export function mountSpeedrunMode(
         ? currentPhrase.plain[state.matchedInput.length]
         : null;
 
-    activeBoardCtrl.setWords(parseCipherWords(currentPhrase.plain), {
+    activeBoardCtrl.setWords(parseWordsForMode(currentPhrase.plain), {
       matchedCount: state.matchedInput.length,
       rejection: state.rejection,
       showActiveCursor: true,
@@ -1005,14 +1012,14 @@ export function mountSpeedrunMode(
     if (liveStatusEl) {
       if (state.rejection?.reason === 'need_space') {
         liveStatusEl.innerHTML =
-          '<span class="animate-status-shake" style="display:inline-block;color:#DC2626;">Word finished — press Spacebar before the next word!</span>';
+          '<span class="animate-status-shake" style="display:inline-block;color:var(--red-600);">Word finished — press Spacebar before the next word!</span>';
       } else if (state.rejection) {
-        liveStatusEl.innerHTML = `<span class="animate-status-shake" style="display:inline-block;color:#DC2626;">Rejected ${escapeHtml(state.rejection.letter)} — keep typing!</span>`;
+        liveStatusEl.innerHTML = `<span class="animate-status-shake" style="display:inline-block;color:var(--red-600);">Rejected ${escapeHtml(state.rejection.letter)} — keep typing!</span>`;
       } else if (nextExpected === ' ') {
         liveStatusEl.innerHTML =
-          '<span class="animate-status-pop" style="display:inline-block;color:#1D4ED8;">Word complete · Press Spacebar for next word</span>';
+          '<span class="animate-status-pop" style="display:inline-block;color:var(--blue-700);">Word complete · Press Spacebar for next word</span>';
       } else {
-        liveStatusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">${state.matchedInput.length} / ${currentPhrase.plain.length} matched</span>`;
+        liveStatusEl.innerHTML = `<span class="tabular-nums" style="color:var(--text-secondary);">${state.matchedInput.length} / ${currentPhrase.plain.length} matched</span>`;
       }
     }
     if (wordCountEl) {
@@ -1030,6 +1037,7 @@ export function mountSpeedrunMode(
           highlightEnabled: false,
           showLandmarks: false,
           letterStats: {},
+          cipherMode,
           onSelectLetter: (letter) => handleKeyPress(letter),
         });
       } else {
@@ -1086,9 +1094,9 @@ export function mountSpeedrunMode(
         >
           <div class="solo-ready-panel">
             <div class="solo-ready-badge" aria-hidden="true">${ICONS.play()}</div>
-            <h2 id="sr-solo-ready-title" class="solo-ready-title">Solo 80-Letter Speedrun</h2>
+            <h2 id="sr-solo-ready-title" class="solo-ready-title">Solo 80-Letter ${isMorse ? 'Morse ' : ''}Speedrun</h2>
             <p class="solo-ready-text">
-              Solve ${SPEEDRUN_PHRASE_COUNT} A–Z cipher phrases totaling ${SPEEDRUN_TOTAL_LETTERS} letters. Pressing &ldquo;I&rsquo;m Ready!&rdquo; launches a 3-second countdown, then the board appears and the stopwatch begins immediately.
+              Solve ${SPEEDRUN_PHRASE_COUNT} ${isMorse ? 'Morse code' : 'A–Z cipher'} phrases totaling ${SPEEDRUN_TOTAL_LETTERS} letters. Pressing &ldquo;I&rsquo;m Ready!&rdquo; launches a 3-second countdown, then the board appears and the stopwatch begins immediately.
             </p>
             <div class="solo-ready-actions">
               <button type="button" class="primary-btn solo-ready-btn" data-sr-solo-ready>
@@ -1145,7 +1153,7 @@ export function mountSpeedrunMode(
               <div>
                 <h2 id="sr-race-modal-title" class="race-modal-title">1v1 Live Race</h2>
                 <p class="race-modal-subtitle">
-                  Race another player head-to-head on the exact same 5 A–Z phrases using a room code.
+                  Race another player head-to-head on the exact same 5 ${isMorse ? 'Morse ' : ''}A–Z phrases using a room code.
                 </p>
               </div>
             </div>
@@ -1202,7 +1210,7 @@ export function mountSpeedrunMode(
                     <div class="race-modal-highlights">
                       <div class="race-modal-highlight-item">
                         <span class="race-modal-highlight-label">Shared 5-Phrase Seed</span>
-                        <span class="race-modal-highlight-sub">Both racers solve the exact same 80-letter A–Z sequence</span>
+                        <span class="race-modal-highlight-sub">Both racers solve the exact same 80-letter ${isMorse ? 'Morse ' : 'A–Z '}sequence</span>
                       </div>
                       <div class="race-modal-highlight-item">
                         <span class="race-modal-highlight-label">Live Progress Track</span>
@@ -1361,13 +1369,13 @@ export function mountSpeedrunMode(
       el.body.innerHTML = `
         <div class="speedrun-idle-grid">
           <div class="idle-left-col">
-            <h1 class="idle-title">${SPEEDRUN_PHRASE_COUNT}-Phrase A1Z26 Speedrun</h1>
+            <h1 class="idle-title">${SPEEDRUN_PHRASE_COUNT}-Phrase ${isMorse ? 'Morse' : 'A1Z26'} Speedrun</h1>
             <p class="idle-desc">
-              Solve ${SPEEDRUN_PHRASE_COUNT} phrases totaling 80 letters: the first 4 phrases are 15–20 letters (3–4 dictionary words) covering all 26 letters A–Z, and the final phrase balances the total to 80. Race solo or challenge a friend live with a room code.
+              Solve ${SPEEDRUN_PHRASE_COUNT} ${isMorse ? 'Morse code ' : ''}phrases totaling 80 letters: the first 4 phrases are 15–20 letters (3–4 dictionary words) covering all 26 letters A–Z, and the final phrase balances the total to 80. Race solo or challenge a friend live with a room code.
             </p>
             ${
               errBanner
-                ? `<div style="margin-top:0.5rem;border-radius:0.75rem;border:2px solid #FCA5A5;background:#FEF2F2;padding:0.4375rem 0.625rem;font-size:0.75rem;font-weight:600;color:#991B1B;">${escapeHtml(errBanner)}</div>`
+                ? `<div style="margin-top:0.5rem;border-radius:0.75rem;border:2px solid var(--red-300);background:var(--red-50);padding:0.4375rem 0.625rem;font-size:0.75rem;font-weight:600;color:var(--red-800);">${escapeHtml(errBanner)}</div>`
                 : ''
             }
             <div class="idle-actions">
@@ -1393,8 +1401,8 @@ export function mountSpeedrunMode(
             <p class="idle-preview-kicker">Underline Board Preview</p>
             <div data-sr-preview-mount></div>
             <p class="idle-preview-caption">
-              Each number sits beneath an underline. Spaces separate words — press
-              <span class="font-mono" style="font-weight:700;color:#0B2545;">CAT DOG</span> with Spacebar between words.
+              Each ${isMorse ? 'Morse signal' : 'number'} sits beneath an underline. Spaces separate words — press
+              <span class="font-mono" style="font-weight:700;color:var(--text-primary);">CAT DOG</span> with Spacebar between words.
             </p>
           </div>
         </div>
@@ -1403,8 +1411,9 @@ export function mountSpeedrunMode(
       previewBoardCtrl = createUnderlineBoard(el.body.querySelector('[data-sr-preview-mount]'), {
         size: 'compact',
         testId: 'speedrun-preview-board',
+        cipherMode,
       });
-      previewBoardCtrl.setWords(parseCipherWords('CAT DOG'), {
+      previewBoardCtrl.setWords(parseWordsForMode('CAT DOG'), {
         matchedCount: 3,
         showActiveCursor: false,
       });
@@ -1552,7 +1561,7 @@ export function mountSpeedrunMode(
             <div class="lobby-beginner-copy">
               <span class="lobby-beginner-title">Enable beginner mode for myself</span>
               <span class="lobby-beginner-desc">
-                Shows the A–Z number key below your race board like Train Mode. Only affects you; runs with beginner mode enabled are not saved to the leaderboard.
+                Shows the ${isMorse ? 'A–Z Morse key' : 'A–Z number key'} below your race board like Train Mode. Only affects you; runs with beginner mode enabled are not saved to the leaderboard.
               </span>
             </div>
           </label>
@@ -1667,9 +1676,9 @@ export function mountSpeedrunMode(
             }
             <div class="speedrun-board-center">
               <div data-sr-board-mount></div>
-              <div class="speedrun-live-footer">
+                <div class="speedrun-live-footer">
                 <div data-sr-live-status></div>
-                <span class="tabular-nums" style="color:#3B5978;" data-sr-word-count></span>
+                <span class="tabular-nums" style="color:var(--text-secondary);" data-sr-word-count></span>
               </div>
             </div>
             <div style="flex-shrink:0;" data-sr-keypad-mount></div>
@@ -1679,6 +1688,7 @@ export function mountSpeedrunMode(
         activeBoardCtrl = createUnderlineBoard(el.body.querySelector('[data-sr-board-mount]'), {
           size: 'arena',
           testId: 'speedrun-cipher-display',
+          cipherMode,
         });
         renderMobileTouchKeypad(
           el.body.querySelector('[data-sr-keypad-mount]'),
@@ -1721,7 +1731,7 @@ export function mountSpeedrunMode(
       } else if (state.isSubmittingGlobal) {
         saveBoxHtml = `
           <div class="save-score-box" data-sr-saving-box>
-            <div class="saved-badge-row" style="color:#1D4ED8;">
+            <div class="saved-badge-row" style="color:var(--blue-700);">
               ${ICONS.refreshCw('icon icon-spin')}
               <span>${
                 lockedFirstName
@@ -1737,7 +1747,7 @@ export function mountSpeedrunMode(
             <div class="control-label">Global Leaderboard Player (Non-Editable)</div>
             <div class="save-locked-row">
               <div class="save-locked-player" data-testid="locked-google-player-name">
-                ${ICONS.trophy('#2563EB')}
+                ${ICONS.trophy('var(--blue-600)')}
                 <span>${escapeHtml(lockedFirstName)}</span>
               </div>
               <button type="button" class="primary-btn" data-sr-retry-global>
@@ -1815,7 +1825,7 @@ export function mountSpeedrunMode(
                 `
                     : `
                   <button type="button" class="soft-btn" data-sr-play-again>
-                    ${ICONS.rotateCcw('#2563EB')}
+                    ${ICONS.rotateCcw('var(--blue-600)')}
                     <span>Play New ${SPEEDRUN_PHRASE_COUNT}-Phrase Run</span>
                   </button>
                 `
@@ -1833,14 +1843,14 @@ export function mountSpeedrunMode(
                     (item, idx) => `
                   <li class="splits-row">
                     <div class="splits-phrase">
-                      <span class="font-mono" style="font-weight:700;color:#3B5978;margin-right:0.375rem;">
+                      <span class="font-mono" style="font-weight:700;color:var(--text-secondary);margin-right:0.375rem;">
                         ${String(idx + 1).padStart(2, '0')}.
                       </span>
-                      <span class="font-mono" style="font-weight:700;color:#0B2545;">
+                      <span class="font-mono" style="font-weight:700;color:var(--text-primary);">
                         ${escapeHtml(item.phrase.plain)}
                       </span>
                     </div>
-                    <span class="font-mono tabular-nums" style="font-weight:700;color:#1D4ED8;flex-shrink:0;">
+                    <span class="font-mono tabular-nums" style="font-weight:700;color:var(--blue-700);flex-shrink:0;">
                       ${(item.splitMs / 1000).toFixed(2)}s
                     </span>
                   </li>
@@ -1911,6 +1921,7 @@ export function mountSpeedrunMode(
         totalLetters: totalChars,
         mode: state.raceMode,
         letterAvgMs,
+        cipherMode,
       });
       if (destroyed) return;
       state.isSubmittingGlobal = false;
@@ -2100,7 +2111,7 @@ export function mountSpeedrunMode(
 
   async function startHostRematch() {
     if (!state.room || state.room.role !== 'host' || !raceConn) return;
-    const nextSession = await generateSpeedrunSession();
+    const nextSession = await generateSpeedrunSession({ cipherMode });
     if (destroyed || !state.room || !raceConn) return;
     state.session = nextSession;
     resetRunMetrics();
@@ -2188,7 +2199,7 @@ export function mountSpeedrunMode(
     if (ev.type === 'room:state') {
       if (r.role !== 'guest') return;
       if (p.guestId && p.guestId !== raceConn.clientId) return;
-      const validated = validateRemoteRacePhrases(p.phrases);
+      const validated = validateRemoteRacePhrases(p.phrases, cipherMode);
       if (!validated) return;
 
       if (joinRetryTimer !== null) {
@@ -2213,7 +2224,7 @@ export function mountSpeedrunMode(
 
     if (ev.type === 'room:rematch') {
       if (r.role !== 'guest') return;
-      const validated = validateRemoteRacePhrases(p.phrases);
+      const validated = validateRemoteRacePhrases(p.phrases, cipherMode);
       if (!validated) return;
       state.session = {
         runId: `room-${r.code}`,
@@ -2248,7 +2259,7 @@ export function mountSpeedrunMode(
 
     if (ev.type === 'race:countdown') {
       if (r.role !== 'guest') return;
-      const validated = validateRemoteRacePhrases(p.phrases);
+      const validated = validateRemoteRacePhrases(p.phrases, cipherMode);
       if (!validated) return;
       if (r.raceId && r.raceId === p.raceId) return;
       state.session = {
@@ -2386,12 +2397,13 @@ export function mountSpeedrunMode(
               preloadedSession = null;
               return s;
             })
-          : generateSpeedrunSession(),
+          : generateSpeedrunSession({ cipherMode }),
         connectRaceRoom({
           roomCode: code,
           role: 'host',
           playerName: myName,
           signal: controller.signal,
+          cipherMode,
           onStatusChange: (status) => {
             if (state.room) state.room.status = status;
           },
@@ -2464,6 +2476,7 @@ export function mountSpeedrunMode(
         role: 'guest',
         playerName: myName,
         signal: controller.signal,
+        cipherMode,
         onStatusChange: (status) => {
           if (state.room) state.room.status = status;
         },
@@ -2553,7 +2566,7 @@ export function mountSpeedrunMode(
         if (data) preloadedSession = null;
       }
       if (!isValidSpeedrunSession(data)) {
-        data = await generateSpeedrunSession();
+        data = await generateSpeedrunSession({ cipherMode });
       }
       if (destroyed || fetchAbort !== controller) return;
       if (!isValidSpeedrunSession(data)) {
