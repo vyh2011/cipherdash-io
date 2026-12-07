@@ -26,30 +26,49 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
-    function isValidLetterMs(m, k) {
-      return !(k in m) || (m[k] is int && m[k] >= 1 && m[k] <= 60000);
+    function isValidTimingValue(v) {
+      return v is int && v >= 1 && v <= 60000;
     }
 
     function isValidLetterTimings(m) {
       return m is map
+        && m.size() >= 1
         && m.size() <= 26
-        && m.keys().hasOnly([
+        && m.keys().toSet().hasOnly([
           'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
           'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'
         ])
-        && isValidLetterMs(m, 'A') && isValidLetterMs(m, 'B') && isValidLetterMs(m, 'C')
-        && isValidLetterMs(m, 'D') && isValidLetterMs(m, 'E') && isValidLetterMs(m, 'F')
-        && isValidLetterMs(m, 'G') && isValidLetterMs(m, 'H') && isValidLetterMs(m, 'I')
-        && isValidLetterMs(m, 'J') && isValidLetterMs(m, 'K') && isValidLetterMs(m, 'L')
-        && isValidLetterMs(m, 'M') && isValidLetterMs(m, 'N') && isValidLetterMs(m, 'O')
-        && isValidLetterMs(m, 'P') && isValidLetterMs(m, 'Q') && isValidLetterMs(m, 'R')
-        && isValidLetterMs(m, 'S') && isValidLetterMs(m, 'T') && isValidLetterMs(m, 'U')
-        && isValidLetterMs(m, 'V') && isValidLetterMs(m, 'W') && isValidLetterMs(m, 'X')
-        && isValidLetterMs(m, 'Y') && isValidLetterMs(m, 'Z');
+        && (!('A' in m) || isValidTimingValue(m.A))
+        && (!('B' in m) || isValidTimingValue(m.B))
+        && (!('C' in m) || isValidTimingValue(m.C))
+        && (!('D' in m) || isValidTimingValue(m.D))
+        && (!('E' in m) || isValidTimingValue(m.E))
+        && (!('F' in m) || isValidTimingValue(m.F))
+        && (!('G' in m) || isValidTimingValue(m.G))
+        && (!('H' in m) || isValidTimingValue(m.H))
+        && (!('I' in m) || isValidTimingValue(m.I))
+        && (!('J' in m) || isValidTimingValue(m.J))
+        && (!('K' in m) || isValidTimingValue(m.K))
+        && (!('L' in m) || isValidTimingValue(m.L))
+        && (!('M' in m) || isValidTimingValue(m.M))
+        && (!('N' in m) || isValidTimingValue(m.N))
+        && (!('O' in m) || isValidTimingValue(m.O))
+        && (!('P' in m) || isValidTimingValue(m.P))
+        && (!('Q' in m) || isValidTimingValue(m.Q))
+        && (!('R' in m) || isValidTimingValue(m.R))
+        && (!('S' in m) || isValidTimingValue(m.S))
+        && (!('T' in m) || isValidTimingValue(m.T))
+        && (!('U' in m) || isValidTimingValue(m.U))
+        && (!('V' in m) || isValidTimingValue(m.V))
+        && (!('W' in m) || isValidTimingValue(m.W))
+        && (!('X' in m) || isValidTimingValue(m.X))
+        && (!('Y' in m) || isValidTimingValue(m.Y))
+        && (!('Z' in m) || isValidTimingValue(m.Z));
     }
 
     function isValidLeaderboardEntry(data) {
-      return data.keys().hasAll([
+      let keys = data.keys().toSet();
+      return keys.hasAll([
           'uid',
           'playerName',
           'elapsedMs',
@@ -60,7 +79,7 @@ service cloud.firestore {
           'isPublic',
           'createdAt'
         ])
-        && data.keys().hasOnly([
+        && keys.hasOnly([
           'uid',
           'playerName',
           'elapsedMs',
