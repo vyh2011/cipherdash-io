@@ -260,7 +260,7 @@ export function renderLeaderboardView(
   }
 ) {
   const isMorse = cipherMode === 'morse';
-  const visibleEntries = compact ? entries.slice(0, 5) : entries.slice(0, 20);
+  const visibleEntries = entries.slice(0, 20);
 
   let bodyHtml = '';
   if (isLoading && visibleEntries.length === 0) {
@@ -296,7 +296,6 @@ export function renderLeaderboardView(
           day: 'numeric',
           year: 'numeric',
         });
-        const hideOnMobileCompact = compact && idx >= 4 ? 'leaderboard-mobile-hide' : '';
         const elapsedMs = Number(entry.elapsedMs) || 0;
         const speedCps =
           elapsedMs > 0
@@ -304,7 +303,7 @@ export function renderLeaderboardView(
             : Number(entry.charsPerSec) || 0;
         return `
           <tr
-            class="leaderboard-clickable-row ${hideOnMobileCompact} ${isHighlighted ? 'is-highlighted' : ''}"
+            class="leaderboard-clickable-row ${isHighlighted ? 'is-highlighted' : ''}"
             data-lb-row-idx="${idx}"
             tabindex="0"
             role="button"

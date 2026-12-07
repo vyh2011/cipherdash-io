@@ -5,9 +5,59 @@ const FIREBASE_AUTH_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-a
 const FIREBASE_FIRESTORE_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const LEADERBOARD_COLLECTION = 'leaderboard_entries';
 const MORSE_LEADERBOARD_COLLECTION = 'morse_leaderboard_entries';
+export const MAX_LEADERBOARD_ENTRIES = 20;
 
 export function getLeaderboardCollection(cipherMode = 'a1z26') {
   return cipherMode === 'morse' ? MORSE_LEADERBOARD_COLLECTION : LEADERBOARD_COLLECTION;
+}
+
+export function sortLeaderboardEntries(entries = []) {
+  return [...entries].sort((a, b) => {
+    const diff = (Number(a?.elapsedMs) || 0) - (Number(b?.elapsedMs) || 0);
+    if (diff !== 0) return diff;
+    const timeA = Date.parse(a?.createdAt || '') || 0;
+    const timeB = Date.parse(b?.createdAt || '') || 0;
+    if (timeA !== timeB) return timeA - timeB;
+    return String(a?.id || '').localeCompare(String(b?.id || ''));
+  });
+}
+
+export function planTop20LeaderboardMutation(
+  existingEntries = [],
+  candidateElapsedMs,
+  maxEntries = MAX_LEADERBOARD_ENTRIES
+) {
+  const sorted = sortLeaderboardEntries(existingEntries);
+  const limit = Math.max(1, Number(maxEntries) || MAX_LEADERBOARD_ENTRIES);
+  if (sorted.length < limit) {
+    return {
+      fitsTop20: true,
+      cutoffMs: null,
+      keptBeforeInsert: sorted,
+      idsToDelete: [],
+    };
+  }
+  const cutoffMs = Number(sorted[limit - 1]?.elapsedMs) || 0;
+  if (Number(candidateElapsedMs) >= cutoffMs) {
+    return {
+      fitsTop20: false,
+      cutoffMs,
+      keptBeforeInsert: sorted.slice(0, limit),
+      idsToDelete: sorted
+        .slice(limit)
+        .map((e) => e?.id)
+        .filter(Boolean),
+    };
+  }
+  return {
+    fitsTop20: true,
+    cutoffMs,
+    keptBeforeInsert: sorted.slice(0, limit - 1),
+    idsToDelete: sorted
+      .slice(limit - 1)
+      .map((e) => e?.id)
+      .filter(Boolean),
+  };
 }
 
 export const OperationType = Object.freeze({
@@ -290,22 +340,33 @@ function normalizeDocEntry(docSnap) {
   };
 }
 
-export async function fetchGlobalLeaderboardEntries(maxEntries = 50, cipherMode = 'a1z26') {
-  const { auth, db, firestoreMod } = await getFirebaseRuntime();
-  const collectionName = getLeaderboardCollection(cipherMode);
-  try {
-    const q = firestoreMod.query(
-      firestoreMod.collection(db, collectionName),
-      firestoreMod.where('isPublic', '==', true),
-      firestoreMod.limit(300)
-    );
-    const snap = await firestoreMod.getDocs(q);
-    const entries = snap.docs
+async function fetchAllNormalizedEntries(db, firestoreMod, collectionName) {
+  const q = firestoreMod.query(
+    firestoreMod.collection(db, collectionName),
+    firestoreMod.where('isPublic', '==', true),
+    firestoreMod.limit(300)
+  );
+  const snap = await firestoreMod.getDocs(q);
+  return sortLeaderboardEntries(
+    snap.docs
       .map(normalizeDocEntry)
       .filter((e) => e.elapsedMs >= 100 && e.totalLetters === SPEEDRUN_TOTAL_LETTERS)
-      .sort((a, b) => a.elapsedMs - b.elapsedMs)
-      .slice(0, maxEntries);
-    return entries;
+  );
+}
+
+export async function fetchGlobalLeaderboardEntries(
+  maxEntries = MAX_LEADERBOARD_ENTRIES,
+  cipherMode = 'a1z26'
+) {
+  const { auth, db, firestoreMod } = await getFirebaseRuntime();
+  const collectionName = getLeaderboardCollection(cipherMode);
+  const cappedLimit = Math.min(
+    MAX_LEADERBOARD_ENTRIES,
+    Math.max(1, Number(maxEntries) || MAX_LEADERBOARD_ENTRIES)
+  );
+  try {
+    const entries = await fetchAllNormalizedEntries(db, firestoreMod, collectionName);
+    return entries.slice(0, cappedLimit);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, collectionName, auth);
     return [];
@@ -348,20 +409,60 @@ export async function submitGlobalLeaderboardScore({
   });
 
   const collectionName = getLeaderboardCollection(cipherMode);
+  let existingEntries = [];
+  try {
+    existingEntries = await fetchAllNormalizedEntries(db, firestoreMod, collectionName);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, collectionName, auth);
+  }
+
+  const plan = planTop20LeaderboardMutation(
+    existingEntries,
+    payload.elapsedMs,
+    MAX_LEADERBOARD_ENTRIES
+  );
+
+  if (!plan.fitsTop20) {
+    if (plan.idsToDelete.length > 0) {
+      const cleanupBatch = firestoreMod.writeBatch(db);
+      for (const overflowId of plan.idsToDelete) {
+        cleanupBatch.delete(firestoreMod.doc(db, collectionName, overflowId));
+      }
+      try {
+        await cleanupBatch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, collectionName, auth);
+      }
+    }
+    return {
+      madeTop20: false,
+      cutoffMs: plan.cutoffMs,
+      entry: null,
+      rank: null,
+      entries: plan.keptBeforeInsert,
+    };
+  }
+
   const entryId = makeFirestoreEntryId();
   const docPath = `${collectionName}/${entryId}`;
+  const batch = firestoreMod.writeBatch(db);
+  batch.set(firestoreMod.doc(db, collectionName, entryId), {
+    ...payload,
+    createdAt: firestoreMod.serverTimestamp(),
+  });
+  for (const displacedId of plan.idsToDelete) {
+    batch.delete(firestoreMod.doc(db, collectionName, displacedId));
+  }
+
   try {
-    await firestoreMod.setDoc(firestoreMod.doc(db, collectionName, entryId), {
-      ...payload,
-      createdAt: firestoreMod.serverTimestamp(),
-    });
+    await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, docPath, auth);
   }
 
-  const entries = await fetchGlobalLeaderboardEntries(50, cipherMode);
+  const entries = await fetchGlobalLeaderboardEntries(MAX_LEADERBOARD_ENTRIES, cipherMode);
   const rankIdx = entries.findIndex((item) => item.id === entryId);
-  const rank = rankIdx >= 0 ? rankIdx + 1 : entries.length + 1;
+  const rank = rankIdx >= 0 ? rankIdx + 1 : MAX_LEADERBOARD_ENTRIES;
   const savedEntry =
     entries.find((item) => item.id === entryId) || {
       id: entryId,
@@ -371,6 +472,8 @@ export async function submitGlobalLeaderboardScore({
     };
 
   return {
+    madeTop20: true,
+    cutoffMs: null,
     entry: savedEntry,
     rank,
     entries,

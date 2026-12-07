@@ -1,4 +1,5 @@
 import {
+  MAX_LEADERBOARD_ENTRIES,
   fetchGlobalLeaderboardEntries,
   getCurrentGlobalUser,
   initGlobalLeaderboard,
@@ -125,7 +126,7 @@ function initApp() {
     globalError = null;
     paintActiveLeaderboard();
     try {
-      const entries = await fetchGlobalLeaderboardEntries(50, cipherMode);
+      const entries = await fetchGlobalLeaderboardEntries(MAX_LEADERBOARD_ENTRIES, cipherMode);
       globalLeaderboard = entries;
       globalError = null;
     } catch {

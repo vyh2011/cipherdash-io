@@ -149,6 +149,8 @@ export function mountSpeedrunMode(
     savedRank: null,
     savedPlayerName: null,
     savedEntryId: null,
+    didMissTop20: false,
+    top20CutoffMs: null,
     room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, selfExpertMode, opponent, hostAlert }
   };
 
@@ -518,10 +520,9 @@ export function mountSpeedrunMode(
                         : 'Clock running'
                       : 'Run complete';
 
-    const canLeaveRoom =
+    const showHeaderLeaveRoom =
       state.raceMode === 'room' &&
       (state.stage === 'ROOM_CONNECTING' ||
-        state.stage === 'ROOM_LOBBY' ||
         state.stage === 'ROOM_COUNTDOWN' ||
         state.stage === 'RUNNING');
 
@@ -553,12 +554,12 @@ export function mountSpeedrunMode(
           </div>
           ${
             state.stage !== 'COMPLETED'
-              ? `<button type="button" class="soft-btn" data-sr-abort>${canLeaveRoom ? 'Leave Room' : 'Abort Run'}</button>`
+              ? `<button type="button" class="soft-btn" data-sr-abort>${showHeaderLeaveRoom ? 'Leave Room' : 'Abort Run'}</button>`
               : ''
           }
         </div>
       `
-          : canLeaveRoom
+          : showHeaderLeaveRoom
             ? `
         <div class="stopwatch-right">
           <button type="button" class="soft-btn" data-sr-abort>Leave Room</button>
@@ -1566,20 +1567,21 @@ export function mountSpeedrunMode(
             </div>
           </div>
 
-          <label class="lobby-beginner-card ${r.selfExpertMode ? 'is-enabled' : ''}" data-sr-expert-card>
+          <div class="lobby-beginner-card ${r.selfExpertMode ? 'is-enabled' : ''}" data-sr-expert-card>
             <input
               type="checkbox"
               class="lobby-beginner-checkbox"
+              aria-label="Enable Expert Mode"
               data-sr-expert-toggle
               ${r.selfExpertMode ? 'checked' : ''}
             />
             <div class="lobby-beginner-copy">
               <span class="lobby-beginner-title">Enable Expert Mode</span>
               <span class="lobby-beginner-desc">
-                Hides the ${isMorse ? 'A–Z Morse key' : 'A–Z number key'} below your race board during this 1v1 match. Only runs with Expert Mode enabled are saved to the Global Leaderboard.
+                Hides your ${isMorse ? 'A–Z Morse key' : 'A–Z number key'} below the race board during this 1v1 match. Only runs with Expert Mode enabled are saved to the Global Leaderboard.
               </span>
             </div>
-          </label>
+          </div>
 
           ${
             r.hostAlert
@@ -1737,6 +1739,17 @@ export function mountSpeedrunMode(
             <div class="control-label">Expert Mode Disabled · Leaderboard Excluded</div>
             <p class="save-gate-copy">
               Your time still counts toward this 1v1 match result, but 1v1 runs require Expert Mode enabled to be posted to the Global Leaderboard.
+            </p>
+          </div>
+        `;
+      } else if (state.didMissTop20) {
+        saveBoxHtml = `
+          <div class="save-score-box is-beginner-excluded" data-sr-missed-top20>
+            <div class="control-label">Outside Top 20 · Not Ranked</div>
+            <p class="save-gate-copy">
+              The Global Leaderboard holds only the Top 20 fastest times${
+                state.top20CutoffMs ? ` (20th place is currently ${formatStopwatch(state.top20CutoffMs)})` : ''
+              }. Beat 20th place to claim a spot!
             </p>
           </div>
         `;
@@ -1922,6 +1935,7 @@ export function mountSpeedrunMode(
       state.stage !== 'COMPLETED' ||
       !state.session ||
       state.savedRank !== null ||
+      state.didMissTop20 ||
       state.isSubmittingGlobal ||
       !isRoomLeaderboardEligible({
         raceMode: state.raceMode,
@@ -1949,6 +1963,22 @@ export function mountSpeedrunMode(
       });
       if (destroyed) return;
       state.isSubmittingGlobal = false;
+      if (globalRes.madeTop20 === false) {
+        state.didMissTop20 = true;
+        state.top20CutoffMs = globalRes.cutoffMs ?? null;
+        state.savedRank = null;
+        state.savedEntryId = null;
+        state.savedPlayerName = null;
+        state.saveError = null;
+        onLeaderboardUpdated?.({
+          globalEntries: globalRes.entries,
+          newId: null,
+        });
+        renderStageBody();
+        return;
+      }
+      state.didMissTop20 = false;
+      state.top20CutoffMs = null;
       state.savedRank = globalRes.rank;
       state.savedEntryId = globalRes.entry.id;
       state.savedPlayerName = globalRes.entry.playerName;
@@ -2004,6 +2034,8 @@ export function mountSpeedrunMode(
     state.savedRank = null;
     state.savedPlayerName = null;
     state.savedEntryId = null;
+    state.didMissTop20 = false;
+    state.top20CutoffMs = null;
     state.saveError = null;
   }
 

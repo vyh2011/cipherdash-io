@@ -124,7 +124,11 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidId(entryId)
         && isValidLeaderboardEntry(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(entryId)
+        && existing().isPublic == true;
     }
 
     match /morse_leaderboard_entries/{entryId} {
@@ -134,7 +138,11 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidId(entryId)
         && isValidLeaderboardEntry(incoming());
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(entryId)
+        && existing().isPublic == true;
     }
   }
 }

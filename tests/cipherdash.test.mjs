@@ -32,10 +32,13 @@ import {
   DICTIONARY_SET,
 } from '../js/dictionary.js';
 import {
+  MAX_LEADERBOARD_ENTRIES,
   extractGoogleFirstName,
   getLeaderboardCollection,
+  planTop20LeaderboardMutation,
   sanitizeLeaderboardPayload,
   sanitizeLetterAvgMs,
+  sortLeaderboardEntries,
 } from '../js/globalLeaderboard.js';
 import {
   MORSE_ALPHABET_MAP,
@@ -487,4 +490,44 @@ test('1v1 Expert Mode defaults off (shows beginner key, excludes leaderboard) wh
   assert.equal(isRoomLeaderboardEligible({ raceMode: 'solo', selfExpertMode: false }), true);
   assert.equal(isRoomLeaderboardEligible({ raceMode: 'solo', selfExpertMode: true }), true);
 });
+
+test('planTop20LeaderboardMutation caps global leaderboard at 20 entries and evicts displaced entries beyond 20th place', () => {
+  assert.equal(MAX_LEADERBOARD_ENTRIES, 20);
+  const makeEntry = (idx, elapsedMs) => ({
+    id: `run-${idx}`,
+    elapsedMs,
+    createdAt: `2026-12-07T10:00:${String(idx).padStart(2, '0')}.000Z`,
+  });
+
+  // Fewer than 20 entries -> fits with no deletions
+  const under20 = Array.from({ length: 19 }, (_, i) => makeEntry(i + 1, 20000 + i * 500));
+  const underPlan = planTop20LeaderboardMutation(under20, 45000);
+  assert.equal(underPlan.fitsTop20, true);
+  assert.deepEqual(underPlan.idsToDelete, []);
+
+  // Exactly 20 entries (scrambled order) -> faster run deletes 20th place
+  const exact20 = Array.from({ length: 20 }, (_, i) => makeEntry(20 - i, 20000 + (19 - i) * 500));
+  const sorted = sortLeaderboardEntries(exact20);
+  assert.equal(sorted[19].id, 'run-20');
+  assert.equal(sorted[19].elapsedMs, 29500);
+
+  const beats20th = planTop20LeaderboardMutation(exact20, 25200);
+  assert.equal(beats20th.fitsTop20, true);
+  assert.equal(beats20th.keptBeforeInsert.length, 19);
+  assert.deepEqual(beats20th.idsToDelete, ['run-20']);
+
+  // Slower than or equal to 20th place when 20 exist -> rejected from Top 20
+  const misses20th = planTop20LeaderboardMutation(exact20, 29500);
+  assert.equal(misses20th.fitsTop20, false);
+  assert.equal(misses20th.cutoffMs, 29500);
+  assert.equal(misses20th.keptBeforeInsert.length, 20);
+  assert.deepEqual(misses20th.idsToDelete, []);
+
+  // Legacy overflow (>20 entries) -> faster run deletes all displaced entries past 20th place
+  const legacy22 = [...exact20, makeEntry(21, 30500), makeEntry(22, 32000)];
+  const overflowPlan = planTop20LeaderboardMutation(legacy22, 24000);
+  assert.equal(overflowPlan.fitsTop20, true);
+  assert.deepEqual(overflowPlan.idsToDelete, ['run-20', 'run-21', 'run-22']);
+});
+
 

@@ -136,13 +136,13 @@
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Public global A1Z26 speedrun leaderboard records sorted by fastest elapsed time."
+      "description": "Public global A1Z26 speedrun leaderboard records sorted by fastest elapsed time and capped at top 20."
     },
     "/morse_leaderboard_entries/{entryId}": {
       "schema": {
         "$ref": "#/entities/MorseLeaderboardEntry"
       },
-      "description": "Public global Morse code speedrun leaderboard records sorted by fastest elapsed time."
+      "description": "Public global Morse code speedrun leaderboard records sorted by fastest elapsed time and capped at top 20."
     }
   }
 }

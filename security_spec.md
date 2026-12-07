@@ -4,7 +4,7 @@
 1. **Identity Integrity**: Every `leaderboard_entries/{entryId}` document created by a client must have `uid == request.auth.uid` and `request.auth.token.email_verified == true`.
 2. **80-Letter Consistency**: Every submitted run must satisfy `totalLetters == 80`, `elapsedMs >= 100 && elapsedMs <= 3600000`, `accuracy >= 1 && accuracy <= 100`, `charsPerSec > 0 && charsPerSec <= 100`, and `mode in ['solo', 'room']`.
 3. **Strict Public Visibility & Zero PII**: Public `get`/`list` queries on `leaderboard_entries` are gated by `resource.data.isPublic == true`, and documents contain no email, phone, or private account fields.
-4. **Temporal Integrity & Immutability**: `createdAt == request.time` on creation; `update` and `delete` are denied so submitted leaderboard scores cannot be altered after the fact.
+4. **Temporal Integrity & Immutability**: `createdAt == request.time` on creation; `update` is denied so submitted leaderboard scores cannot be altered in-place, while `delete` is restricted to verified signed-in users pruning displaced public entries beyond 20th place.
 5. **Path Hardening**: `{entryId}` must match `^[a-zA-Z0-9_\-]+$` and be at most 128 characters.
 
 ## 2. Adversarial Payloads ("Dirty Dozen")
