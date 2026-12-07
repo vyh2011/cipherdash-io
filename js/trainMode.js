@@ -704,9 +704,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
                 ${ICONS.space()}
                 <span>Space</span>
               </button>
-              <button type="button" class="soft-btn mobile-only" data-phrase-backspace aria-label="Backspace last letter">
-                ${ICONS.del()}
-              </button>
               <button type="button" class="soft-btn" data-phrase-hint>
                 ${ICONS.lightbulb()}
                 <span class="desktop-only">Reveal Next</span>
@@ -728,10 +725,6 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       el.phraseStage.querySelector('[data-phrase-space]').addEventListener('click', (e) => {
         if (e.detail > 0) e.currentTarget.blur();
         handlePhraseKeyPress(' ');
-      });
-      el.phraseStage.querySelector('[data-phrase-backspace]').addEventListener('click', (e) => {
-        if (e.detail > 0) e.currentTarget.blur();
-        handlePhraseKeyPress('Backspace');
       });
       el.phraseStage.querySelector('[data-phrase-hint]').addEventListener('click', (e) => {
         if (e.detail > 0) e.currentTarget.blur();
@@ -1115,7 +1108,12 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       return;
     }
 
-    if (e.repeat && e.key !== 'Backspace') return;
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      return;
+    }
+
+    if (e.repeat) return;
 
     if (e.key === 'Enter' && state.phraseSolvedBanner && !state.settings.autoAdvance) {
       e.preventDefault();
@@ -1134,7 +1132,7 @@ export function mountTrainMode(container, { onResetUserData } = {}) {
       return;
     }
 
-    if (e.key === 'Backspace' || e.key === ' ' || /^[a-zA-Z]$/.test(e.key)) {
+    if (e.key === ' ' || /^[a-zA-Z]$/.test(e.key)) {
       e.preventDefault();
       handlePhraseKeyPress(e.key);
     }

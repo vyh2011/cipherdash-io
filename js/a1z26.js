@@ -163,15 +163,14 @@ export function evaluateArcadeKeystroke(targetPlain, matchedInput, key, options 
   }
 
   if (key === 'Backspace') {
-    const next = matchedInput.slice(0, -1);
     return {
-      accepted: next !== matchedInput,
-      nextMatchedInput: next,
-      expectedChar: target[next.length] ?? null,
+      accepted: false,
+      nextMatchedInput: matchedInput,
+      expectedChar: target[matchedInput.length] ?? null,
       attemptedKey: key,
       rejectedAtCharIndex: null,
       isExactMatch: false,
-      reason: next !== matchedInput ? undefined : 'ignored',
+      reason: 'ignored',
     };
   }
 
@@ -422,4 +421,168 @@ export function pickNextTrainingLetter(options = {}) {
 
   const index = Math.floor(rng() * pool.length);
   return pool[index] ?? 'A';
+}
+
+export function computeLetterAvgMs(letterTimings) {
+  if (!letterTimings || typeof letterTimings !== 'object') return {};
+  const averages = {};
+  for (const letter of ALPHABET) {
+    const entry = letterTimings[letter];
+    const count = Number(entry?.count);
+    const totalMs = Number(entry?.totalMs);
+    if (Number.isFinite(count) && count > 0 && Number.isFinite(totalMs) && totalMs > 0) {
+      averages[letter] = Math.max(1, Math.min(60000, Math.round(totalMs / count)));
+    }
+  }
+  return averages;
+}
+
+function lerpChannel(a, b, t) {
+  return Math.round(a + (b - a) * t);
+}
+
+function mixRgb(c1, c2, t) {
+  const clamped = Math.max(0, Math.min(1, t));
+  const r = lerpChannel(c1[0], c2[0], clamped);
+  const g = lerpChannel(c1[1], c2[1], clamped);
+  const b = lerpChannel(c1[2], c2[2], clamped);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+export function computeLetterHeatmapColors(letterAvgMs) {
+  const result = {};
+  const values = ALPHABET.map((l) => Number(letterAvgMs?.[l])).filter(
+    (v) => Number.isFinite(v) && v > 0
+  );
+  if (values.length === 0) {
+    for (const letter of ALPHABET) {
+      result[letter] = {
+        avgMs: null,
+        level: 'none',
+        severity: 0,
+        bg: '#F8FAFC',
+        border: '#DBEAFE',
+        text: '#0B2545',
+        subText: '#3B5978',
+      };
+    }
+    return result;
+  }
+
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const maxVal = sorted[sorted.length - 1];
+
+  // Yellow -> Orange -> Red palette stops with crisp readable dark ink contrast
+  const YELLOW_BG = [254, 240, 138]; // #FEF08A
+  const ORANGE_BG = [253, 186, 116]; // #FDBA74
+  const RED_BG = [252, 165, 165]; // #FCA5A5
+
+  const YELLOW_BORDER = [234, 179, 8]; // #EAB308
+  const ORANGE_BORDER = [234, 88, 12]; // #EA580C
+  const RED_BORDER = [220, 38, 38]; // #DC2626
+
+  const YELLOW_TEXT = [113, 63, 18]; // #713F12
+  const ORANGE_TEXT = [124, 45, 18]; // #7C2D12
+  const RED_TEXT = [127, 29, 29]; // #7F1D1D
+
+  for (const letter of ALPHABET) {
+    const raw = Number(letterAvgMs?.[letter]);
+    if (!Number.isFinite(raw) || raw <= 0) {
+      result[letter] = {
+        avgMs: null,
+        level: 'none',
+        severity: 0,
+        bg: '#F8FAFC',
+        border: '#DBEAFE',
+        text: '#0B2545',
+        subText: '#3B5978',
+      };
+      continue;
+    }
+
+    const avgMs = Math.round(raw);
+    const deltaMs = avgMs - median;
+    const ratio = median > 0 ? avgMs / median : 1;
+    const spread = Math.max(maxVal - median, 1);
+
+    // Only highlight letters that are genuinely slower than the player's median pace
+    if (ratio <= 1.08 || deltaMs <= 45) {
+      result[letter] = {
+        avgMs,
+        level: 'normal',
+        severity: 0,
+        bg: '#F0F7FF',
+        border: '#BFDBFE',
+        text: '#0B2545',
+        subText: '#3B5978',
+      };
+      continue;
+    }
+
+    const ratioScore = (ratio - 1.08) / 1.1;
+    const spreadScore = deltaMs / Math.max(spread, 220);
+    const severity = Math.max(0.06, Math.min(1, ratioScore * 0.65 + spreadScore * 0.35));
+
+    let bg;
+    let border;
+    let text;
+    let level;
+    if (severity < 0.45) {
+      const localT = severity / 0.45;
+      bg = mixRgb(YELLOW_BG, ORANGE_BG, localT * 0.45);
+      border = mixRgb(YELLOW_BORDER, ORANGE_BORDER, localT * 0.45);
+      text = mixRgb(YELLOW_TEXT, ORANGE_TEXT, localT * 0.45);
+      level = 'yellow';
+    } else if (severity < 0.75) {
+      const localT = (severity - 0.45) / 0.3;
+      bg = mixRgb(ORANGE_BG, RED_BG, localT * 0.35);
+      border = mixRgb(ORANGE_BORDER, RED_BORDER, localT * 0.35);
+      text = mixRgb(ORANGE_TEXT, RED_TEXT, localT * 0.35);
+      level = 'orange';
+    } else {
+      const localT = (severity - 0.75) / 0.25;
+      bg = mixRgb([253, 172, 140], RED_BG, localT);
+      border = mixRgb(ORANGE_BORDER, RED_BORDER, 0.5 + localT * 0.5);
+      text = RED_TEXT ? mixRgb(ORANGE_TEXT, RED_TEXT, 0.5 + localT * 0.5) : 'rgb(127, 29, 29)';
+      level = 'red';
+    }
+
+    result[letter] = {
+      avgMs,
+      level,
+      severity: Math.round(severity * 1000) / 1000,
+      bg,
+      border,
+      text,
+      subText: text,
+    };
+  }
+
+  return result;
+}
+
+export function resolveRaceOutcome({
+  selfMs,
+  oppMs,
+  selfId = '',
+  oppId = '',
+  oppFinishedFirst = false,
+}) {
+  const cleanSelf = Number(selfMs);
+  const cleanOpp = Number(oppMs);
+  if (!Number.isFinite(cleanOpp)) return 'win';
+  if (!Number.isFinite(cleanSelf)) return 'loss';
+
+  if (cleanSelf < cleanOpp) return 'win';
+  if (cleanSelf > cleanOpp) return 'loss';
+
+  // Exact same millisecond: whoever finished first wins; fallback deterministic ID check (never tie)
+  if (oppFinishedFirst) return 'loss';
+  if (selfId && oppId && selfId !== oppId) {
+    return selfId < oppId ? 'win' : 'loss';
+  }
+  return 'win';
 }

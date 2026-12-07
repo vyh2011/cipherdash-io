@@ -1,14 +1,23 @@
 import {
+  ALPHABET,
   SPEEDRUN_PHRASE_COUNT,
   SPEEDRUN_TOTAL_LETTERS,
+  computeLetterAvgMs,
   countPhraseLetters,
   countSessionLetters,
   evaluateArcadeKeystroke,
   formatStopwatch,
+  letterToNumber,
   parseCipherWords,
+  resolveRaceOutcome,
   validateSpeedrunPhrases,
 } from './a1z26.js';
-import { createUnderlineBoard, renderMobileTouchKeypad, spawnSparkBurst } from './board.js';
+import {
+  createUnderlineBoard,
+  renderAlphabetReferenceBar,
+  renderMobileTouchKeypad,
+  spawnSparkBurst,
+} from './board.js';
 import {
   extractGoogleFirstName,
   getCurrentGlobalUser,
@@ -48,16 +57,26 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function createEmptyOpponent(id, name) {
+function beginnerTagHtml(enabled) {
+  return enabled ? ' <span class="beginner-mode-tag">(Using Beginner Mode)</span>' : '';
+}
+
+function createEmptyOpponent(id, name, beginnerMode = false) {
   return {
     id,
     name: sanitizePlayerHandle(name, 'Opponent'),
     connected: true,
+    beginnerMode: Boolean(beginnerMode),
     phraseIndex: 0,
     matchedChars: 0,
+    matchedInput: '',
     totalChars: 0,
     completedPhrases: 0,
+    elapsedMs: 0,
+    elapsedSyncedAt: Date.now(),
+    rejection: null,
     finishedMs: null,
+    finishedFirst: false,
     accuracy: null,
     charsPerSec: null,
     lastSeenAt: Date.now(),
@@ -99,6 +118,9 @@ export function mountSpeedrunMode(
     splits: [],
     totalKeystrokes: 0,
     correctKeystrokes: 0,
+    letterTotalKeystrokes: 0,
+    letterCorrectKeystrokes: 0,
+    letterTimings: {},
     rejection: null,
     rejectionSeq: 0,
     playerName: loadPlayerName(),
@@ -111,11 +133,12 @@ export function mountSpeedrunMode(
     savedRank: null,
     savedPlayerName: null,
     savedEntryId: null,
-    room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, opponent, hostAlert }
+    room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, selfBeginnerMode, opponent, hostAlert }
   };
 
   let timerStart = null;
   let lastPhraseStart = null;
+  let lastLetterReadyAt = null;
   let rafId = null;
   let rejectionTimer = null;
   let fetchAbort = null;
@@ -130,11 +153,15 @@ export function mountSpeedrunMode(
   let soloCountdownInterval = null;
   let copiedResetTimer = null;
   let progressThrottleTimer = null;
+  let progressHeartbeatTimer = null;
+  let spectateClockTimer = null;
   let lastProgressSentAt = 0;
   let destroyed = false;
 
   let activeBoardCtrl = null;
   let previewBoardCtrl = null;
+  let spectateBoardCtrl = null;
+  let spectateLayoutMode = '';
   let lastProgressPhraseIdx = 0;
   let lastOppCompleted = 0;
   let lastSelfCompleted = 0;
@@ -238,10 +265,20 @@ export function mountSpeedrunMode(
       window.clearTimeout(progressThrottleTimer);
       progressThrottleTimer = null;
     }
+    if (progressHeartbeatTimer !== null) {
+      window.clearInterval(progressHeartbeatTimer);
+      progressHeartbeatTimer = null;
+    }
+    if (spectateClockTimer !== null) {
+      window.clearInterval(spectateClockTimer);
+      spectateClockTimer = null;
+    }
   }
 
   function teardownRoom() {
     clearRoomTimers();
+    spectateBoardCtrl = null;
+    spectateLayoutMode = '';
     raceConnectAbort?.abort();
     raceConnectAbort = null;
     if (raceConn) {
@@ -307,8 +344,12 @@ export function mountSpeedrunMode(
   }
 
   function getAccuracyPct() {
-    return state.totalKeystrokes > 0
-      ? Math.min(100, Math.round((state.correctKeystrokes / state.totalKeystrokes) * 1000) / 10)
+    // Letter accuracy strictly excludes spaces
+    return state.letterTotalKeystrokes > 0
+      ? Math.min(
+          100,
+          Math.round((state.letterCorrectKeystrokes / state.letterTotalKeystrokes) * 1000) / 10
+        )
       : 100;
   }
 
@@ -319,7 +360,17 @@ export function mountSpeedrunMode(
 
   function getMyProgressSnapshot() {
     if (!state.session?.phrases) {
-      return { phraseIndex: 0, matchedChars: 0, totalChars: 0, completedPhrases: 0 };
+      return {
+        phraseIndex: 0,
+        matchedChars: 0,
+        totalChars: 0,
+        completedPhrases: 0,
+        matchedInput: '',
+        elapsedMs: 0,
+        accuracy: 100,
+        rejection: null,
+        beginnerMode: Boolean(state.room?.selfBeginnerMode),
+      };
     }
     let matchedBefore = 0;
     for (let i = 0; i < state.phraseIndex; i++) {
@@ -339,17 +390,22 @@ export function mountSpeedrunMode(
       matchedChars,
       totalChars: totalLetters,
       completedPhrases,
+      matchedInput: state.matchedInput,
+      elapsedMs: Math.round(state.elapsedMs),
+      accuracy: getAccuracyPct(),
+      rejection: state.rejection,
+      beginnerMode: Boolean(state.room?.selfBeginnerMode),
     };
   }
 
   function publishLiveProgress(force = false) {
     if (state.raceMode !== 'room' || !raceConn || !state.room) return;
-    const snap = getMyProgressSnapshot();
     const sendNow = () => {
+      const latest = getMyProgressSnapshot();
       lastProgressSentAt = performance.now();
       raceConn?.publish('race:progress', {
         raceId: state.room?.raceId,
-        ...snap,
+        ...latest,
       });
     };
 
@@ -363,7 +419,7 @@ export function mountSpeedrunMode(
     }
 
     const elapsedSinceLast = performance.now() - lastProgressSentAt;
-    if (elapsedSinceLast >= 110) {
+    if (elapsedSinceLast >= 55) {
       if (progressThrottleTimer !== null) {
         window.clearTimeout(progressThrottleTimer);
         progressThrottleTimer = null;
@@ -373,15 +429,28 @@ export function mountSpeedrunMode(
       progressThrottleTimer = window.setTimeout(() => {
         progressThrottleTimer = null;
         if (!destroyed && state.raceMode === 'room' && state.stage === 'RUNNING') {
-          const latest = getMyProgressSnapshot();
-          lastProgressSentAt = performance.now();
-          raceConn?.publish('race:progress', {
-            raceId: state.room?.raceId,
-            ...latest,
-          });
+          sendNow();
         }
-      }, Math.max(20, 110 - elapsedSinceLast));
+      }, Math.max(18, 55 - elapsedSinceLast));
     }
+  }
+
+  function startProgressHeartbeatLoop() {
+    if (progressHeartbeatTimer !== null) {
+      window.clearInterval(progressHeartbeatTimer);
+      progressHeartbeatTimer = null;
+    }
+    if (state.raceMode !== 'room' || !state.room) return;
+    progressHeartbeatTimer = window.setInterval(() => {
+      if (destroyed || state.raceMode !== 'room' || state.stage !== 'RUNNING') {
+        if (progressHeartbeatTimer !== null) {
+          window.clearInterval(progressHeartbeatTimer);
+          progressHeartbeatTimer = null;
+        }
+        return;
+      }
+      publishLiveProgress(false);
+    }, 650);
   }
 
   function renderHeaderAndBars() {
@@ -397,11 +466,17 @@ export function mountSpeedrunMode(
       state.stage === 'SOLO_COUNTDOWN' ||
       state.stage === 'RUNNING' ||
       state.stage === 'ROOM_CONNECTING' ||
-      state.stage === 'ROOM_LOBBY' ||
       state.stage === 'ROOM_COUNTDOWN';
+
+    const oppFinishedDuringRun =
+      state.raceMode === 'room' &&
+      state.stage === 'RUNNING' &&
+      Boolean(state.room?.opponent && state.room.opponent.finishedMs !== null);
 
     el.arena.classList.toggle('is-compact', !isExpandedStage);
     el.arena.classList.toggle('is-expanded', isExpandedStage);
+    el.arena.classList.toggle('is-lobby', state.stage === 'ROOM_LOBBY');
+    el.arena.classList.toggle('is-opp-finished', oppFinishedDuringRun);
 
     const statusText =
       state.stage === 'IDLE'
@@ -528,9 +603,13 @@ export function mountSpeedrunMode(
   function updateOpponentBanner() {
     if (state.raceMode !== 'room' || !state.room) return;
     const banner = el.body.querySelector('[data-sr-opponent-strip]');
+    const finishedAlert = el.body.querySelector('[data-sr-opp-finished-alert]');
     if (!banner) return;
 
-    const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
+    const myName = sanitizePlayerHandle(
+      state.playerName,
+      state.room.role === 'host' ? 'Host' : 'Challenger'
+    );
     const mySnap = getMyProgressSnapshot();
     const myPct = mySnap.totalChars > 0 ? Math.round((mySnap.matchedChars / mySnap.totalChars) * 100) : 0;
     const selfHopped = mySnap.completedPhrases > lastSelfCompleted;
@@ -546,10 +625,11 @@ export function mountSpeedrunMode(
     const oppDoneCount = opp?.completedPhrases ?? 0;
     const oppHopped = oppDoneCount > lastOppCompleted;
     lastOppCompleted = oppDoneCount;
+    const oppFinishedFirst = Boolean(opp && opp.finishedMs !== null);
     const oppStatus = !opp
       ? 'No opponent'
-      : opp.finishedMs !== null
-        ? `Finished ${formatStopwatch(opp.finishedMs)}`
+      : oppFinishedFirst
+        ? `FINISHED! ${formatStopwatch(opp.finishedMs)}`
         : !opp.connected
           ? 'Disconnected'
           : `Phrase ${Math.min(SPEEDRUN_PHRASE_COUNT, opp.phraseIndex + 1)}/${SPEEDRUN_PHRASE_COUNT} · ${oppPct}%`;
@@ -564,16 +644,170 @@ export function mountSpeedrunMode(
           <div class="race-mini-fill is-self" style="width:${myPct}%;"></div>
         </div>
       </div>
-      <div class="race-racer-pill is-opponent ${opp && !opp.connected ? 'is-offline' : ''} ${oppHopped ? 'animate-racer-hop' : ''}">
+      <div class="race-racer-pill is-opponent ${oppFinishedFirst ? 'is-finished-alert' : ''} ${opp && !opp.connected ? 'is-offline' : ''} ${oppHopped ? 'animate-racer-hop' : ''}">
         <div class="race-racer-top">
-          <span class="race-racer-name">${escapeHtml(opp?.name ?? 'Opponent')}</span>
+          <span class="race-racer-name">${escapeHtml(opp?.name ?? 'Opponent')}${beginnerTagHtml(opp?.beginnerMode)}</span>
           <span class="race-racer-stat tabular-nums">${escapeHtml(oppStatus)}</span>
         </div>
         <div class="race-mini-track">
-          <div class="race-mini-fill is-opponent" style="width:${oppPct}%;"></div>
+          <div class="race-mini-fill is-opponent ${oppFinishedFirst ? 'is-finished-alert' : ''}" style="width:${oppPct}%;"></div>
         </div>
       </div>
     `;
+
+    if (finishedAlert) {
+      if (oppFinishedFirst && opp) {
+        finishedAlert.classList.remove('hidden');
+        finishedAlert.innerHTML = `
+          <div class="race-opp-alert-box animate-status-shake" role="status">
+            ${ICONS.flag('#FFFFFF')}
+            <span><strong>${escapeHtml(opp.name)}</strong> finished first in <span class="font-mono tabular-nums">${formatStopwatch(opp.finishedMs)}</span> — finish your phrases!</span>
+          </div>
+        `;
+      } else {
+        finishedAlert.classList.add('hidden');
+        finishedAlert.innerHTML = '';
+      }
+    }
+  }
+
+  function getEstimatedOppElapsedMs(opp) {
+    if (!opp) return 0;
+    if (opp.finishedMs !== null) return opp.finishedMs;
+    const base = Number(opp.elapsedMs) || 0;
+    if (!opp.connected) return base;
+    const drift = Math.max(0, Date.now() - (opp.elapsedSyncedAt || Date.now()));
+    return base + Math.min(drift, 3500);
+  }
+
+  function updateSpectateScreen() {
+    if (state.raceMode !== 'room' || !state.room || state.stage !== 'COMPLETED') return;
+    const opp = state.room.opponent;
+    if (!opp || opp.finishedMs !== null || !state.session) return;
+
+    const spectateHost = el.body.querySelector('[data-sr-spectate-window]');
+    if (!spectateHost) return;
+
+    const oppName = opp.name;
+    const myName = sanitizePlayerHandle(
+      state.playerName,
+      state.room.role === 'host' ? 'Host' : 'Challenger'
+    );
+    const totalChars = getSessionTotalLetters();
+    const oppTotal = opp.totalChars || totalChars || 1;
+    const oppPct = Math.min(100, Math.round((opp.matchedChars / oppTotal) * 100));
+    const oppPhraseIdx = Math.max(
+      0,
+      Math.min(state.session.phrases.length - 1, Number(opp.phraseIndex) || 0)
+    );
+    const phraseObj = state.session.phrases[oppPhraseIdx];
+    const oppMatchedInput = String(opp.matchedInput || '');
+    const oppEstMs = getEstimatedOppElapsedMs(opp);
+    const oppAcc = Number.isFinite(Number(opp.accuracy)) ? Number(opp.accuracy) : 100;
+
+    const swEl = spectateHost.querySelector('[data-spectate-stopwatch]');
+    if (swEl) swEl.textContent = formatStopwatch(oppEstMs);
+
+    const metaEl = spectateHost.querySelector('[data-spectate-meta]');
+    if (metaEl) {
+      metaEl.textContent = `Phrase ${oppPhraseIdx + 1} of ${SPEEDRUN_PHRASE_COUNT} · Accuracy ${oppAcc.toFixed(0)}%`;
+    }
+
+    const oppPctEl = spectateHost.querySelector('[data-spectate-opp-stat]');
+    if (oppPctEl) {
+      oppPctEl.textContent = opp.connected
+        ? `Phrase ${oppPhraseIdx + 1}/${SPEEDRUN_PHRASE_COUNT} · ${oppPct}%`
+        : 'Disconnected';
+    }
+
+    const oppBarEl = spectateHost.querySelector('[data-spectate-opp-fill]');
+    if (oppBarEl) {
+      oppBarEl.style.width = `${oppPct}%`;
+    }
+
+    const barsEl = spectateHost.querySelector('[data-spectate-bars]');
+    if (barsEl) {
+      barsEl.innerHTML = state.session.phrases
+        .map(
+          (_, idx) => `
+          <div class="progress-segment ${
+            idx < oppPhraseIdx ? 'is-done' : idx === oppPhraseIdx ? 'is-current' : ''
+          }"></div>
+        `
+        )
+        .join('');
+    }
+
+    if (phraseObj && spectateBoardCtrl) {
+      const nextExpected =
+        oppMatchedInput.length < phraseObj.plain.length
+          ? phraseObj.plain[oppMatchedInput.length]
+          : null;
+      spectateBoardCtrl.setWords(parseCipherWords(phraseObj.plain), {
+        matchedCount: oppMatchedInput.length,
+        rejection: opp.rejection || null,
+        showActiveCursor: true,
+        nextIsSpace: nextExpected === ' ',
+      });
+
+      const statusEl = spectateHost.querySelector('[data-spectate-status]');
+      if (statusEl) {
+        if (!opp.connected) {
+          statusEl.innerHTML = '<span style="color:#DC2626;">Opponent disconnected</span>';
+        } else if (opp.rejection?.reason === 'need_space') {
+          statusEl.innerHTML =
+            '<span style="color:#DC2626;">Waiting for Spacebar…</span>';
+        } else if (opp.rejection) {
+          statusEl.innerHTML = `<span style="color:#DC2626;">Missed ${escapeHtml(opp.rejection.letter)}</span>`;
+        } else if (nextExpected === ' ') {
+          statusEl.innerHTML =
+            '<span style="color:#1D4ED8;">Word complete · Press Spacebar next</span>';
+        } else {
+          statusEl.innerHTML = `<span class="tabular-nums" style="color:#3B5978;">${oppMatchedInput.length} / ${phraseObj.plain.length} matched</span>`;
+        }
+      }
+
+      const wordCountEl = spectateHost.querySelector('[data-spectate-wordcount]');
+      if (wordCountEl) {
+        wordCountEl.textContent = `${phraseObj.wordCount} words`;
+      }
+    }
+
+    const selfBarLabel = spectateHost.querySelector('[data-spectate-self-stat]');
+    if (selfBarLabel) {
+      selfBarLabel.textContent = `${myName} · Finished ${formatStopwatch(state.elapsedMs)}`;
+    }
+
+    const beginnerNoteEl = spectateHost.querySelector('[data-spectate-beginner-strip]');
+    if (beginnerNoteEl) {
+      beginnerNoteEl.classList.toggle('hidden', !opp.beginnerMode);
+    }
+  }
+
+  function startSpectateClockLoop() {
+    if (spectateClockTimer !== null) {
+      window.clearInterval(spectateClockTimer);
+      spectateClockTimer = null;
+    }
+    spectateClockTimer = window.setInterval(() => {
+      if (
+        destroyed ||
+        state.stage !== 'COMPLETED' ||
+        state.raceMode !== 'room' ||
+        !state.room?.opponent ||
+        state.room.opponent.finishedMs !== null
+      ) {
+        if (spectateClockTimer !== null) {
+          window.clearInterval(spectateClockTimer);
+          spectateClockTimer = null;
+        }
+        return;
+      }
+      const swEl = el.body.querySelector('[data-spectate-stopwatch]');
+      if (swEl) {
+        swEl.textContent = formatStopwatch(getEstimatedOppElapsedMs(state.room.opponent));
+      }
+    }, 100);
   }
 
   function updateCompletedRaceBanner() {
@@ -582,82 +816,169 @@ export function mountSpeedrunMode(
     if (!vsSlot) return;
 
     const opp = state.room.opponent;
-    const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
+    const myName = sanitizePlayerHandle(
+      state.playerName,
+      state.room.role === 'host' ? 'Host' : 'Challenger'
+    );
     const myAcc = getAccuracyPct();
     const totalChars = getSessionTotalLetters();
     const myCps = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
 
     if (!opp) {
+      spectateBoardCtrl = null;
+      spectateLayoutMode = 'missing';
       vsSlot.innerHTML = `
-        <div class="race-result-banner is-waiting">
-          <span>Opponent left the room. Your time: <strong class="font-mono tabular-nums">${formatStopwatch(state.elapsedMs)}</strong></span>
+        <div class="race-verdict-hero is-win">
+          <div class="race-verdict-top">
+            <div class="race-verdict-badge">${ICONS.trophy('#FFFFFF')}<span>YOU WON!</span></div>
+            <span class="race-verdict-margin">Opponent left the room · Time ${formatStopwatch(state.elapsedMs)}</span>
+          </div>
         </div>
       `;
       return;
     }
 
     if (opp.finishedMs === null) {
-      const oppTotal = opp.totalChars || totalChars || 1;
-      const oppPct = Math.min(100, Math.round((opp.matchedChars / oppTotal) * 100));
-      vsSlot.innerHTML = `
-        <div class="race-result-banner is-waiting">
-          <div class="race-result-head">
-            <span>You finished! Watching <strong>${escapeHtml(opp.name)}</strong>…</span>
-            <span class="font-mono tabular-nums" style="font-weight:700;">${
-              opp.connected
-                ? `Phrase ${Math.min(SPEEDRUN_PHRASE_COUNT, opp.phraseIndex + 1)}/${SPEEDRUN_PHRASE_COUNT} (${oppPct}%)`
-                : 'Opponent disconnected'
-            }</span>
+      if (spectateLayoutMode !== 'spectating' || !vsSlot.querySelector('[data-sr-spectate-window]')) {
+        spectateLayoutMode = 'spectating';
+        const beginnerPreviewChips = ALPHABET.map(
+          (l) => `<span class="spectate-mini-key"><b>${letterToNumber(l)}</b>${l}</span>`
+        ).join('');
+
+        vsSlot.innerHTML = `
+          <div class="race-verdict-hero is-win is-live-finish" data-sr-verdict-hero>
+            <div class="race-verdict-top">
+              <div class="race-verdict-badge animate-verdict-pop">
+                ${ICONS.trophy('#FFFFFF')}
+                <span>YOU WON!</span>
+              </div>
+              <span class="race-verdict-margin">
+                Finished first in <strong class="font-mono tabular-nums">${formatStopwatch(state.elapsedMs)}</strong> · Watching ${escapeHtml(opp.name)}${beginnerTagHtml(opp.beginnerMode)} finish live
+              </span>
+            </div>
           </div>
-          <div class="race-mini-track" style="margin-top:0.375rem;">
-            <div class="race-mini-fill is-opponent" style="width:${oppPct}%;"></div>
-          </div>
-        </div>
-      `;
+
+          <section aria-label="Live Spectate Window" class="spectate-window-card" data-sr-spectate-window>
+            <div class="spectate-window-chrome">
+              <div class="spectate-window-title">
+                <span class="spectate-live-tag">SPECTATE</span>
+                <span>${escapeHtml(opp.name)}${beginnerTagHtml(opp.beginnerMode)}</span>
+              </div>
+              <span class="spectate-window-hint" data-spectate-opp-stat>Watching live screen…</span>
+            </div>
+
+            <div class="spectate-screen-frame">
+              <div class="spectate-mini-header">
+                <span class="spectate-mini-sw font-mono tabular-nums" data-spectate-stopwatch>00:00.00</span>
+                <span class="spectate-mini-meta tabular-nums" data-spectate-meta>Phrase 1 of 5</span>
+              </div>
+              <div class="speedrun-progress-bars" data-spectate-bars></div>
+              <div class="spectate-mini-strip">
+                <div class="race-racer-pill is-opponent">
+                  <div class="race-racer-top">
+                    <span class="race-racer-name">${escapeHtml(opp.name)}</span>
+                  </div>
+                  <div class="race-mini-track">
+                    <div class="race-mini-fill is-opponent" data-spectate-opp-fill style="width:0%;"></div>
+                  </div>
+                </div>
+                <div class="race-racer-pill is-self">
+                  <div class="race-racer-top">
+                    <span class="race-racer-name" data-spectate-self-stat>${escapeHtml(myName)} · Finished</span>
+                  </div>
+                  <div class="race-mini-track">
+                    <div class="race-mini-fill is-self" style="width:100%;"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="spectate-board-scale-wrap">
+                <div data-spectate-board-mount></div>
+              </div>
+              <div class="spectate-mini-footer">
+                <div data-spectate-status></div>
+                <span class="tabular-nums" style="color:#3B5978;" data-spectate-wordcount></span>
+              </div>
+              <div class="spectate-beginner-strip ${opp.beginnerMode ? '' : 'hidden'}" data-spectate-beginner-strip>
+                <div class="spectate-beginner-label">Beginner Key Active</div>
+                <div class="spectate-beginner-keys">${beginnerPreviewChips}</div>
+              </div>
+            </div>
+          </section>
+        `;
+
+        spectateBoardCtrl = createUnderlineBoard(
+          vsSlot.querySelector('[data-spectate-board-mount]'),
+          { size: 'compact', testId: 'spectate-cipher-display' }
+        );
+        startSpectateClockLoop();
+
+        const leadWinKey = `winlead:${state.room.raceId || state.session?.runId || ''}`;
+        if (lastCelebratedRunKey !== leadWinKey) {
+          lastCelebratedRunKey = leadWinKey;
+          spawnSparkBurst(vsSlot.querySelector('[data-sr-verdict-hero]') || vsSlot, 10);
+        }
+      }
+      updateSpectateScreen();
       return;
     }
 
-    const diffMs = Math.abs(state.elapsedMs - opp.finishedMs);
-    const diffSec = (diffMs / 1000).toFixed(2);
-    const outcome =
-      diffMs < 15
-        ? 'tie'
-        : state.elapsedMs < opp.finishedMs
-          ? 'win'
-          : 'loss';
+    // Both finished -> final tie-free verdict
+    if (spectateClockTimer !== null) {
+      window.clearInterval(spectateClockTimer);
+      spectateClockTimer = null;
+    }
+    spectateBoardCtrl = null;
+    spectateLayoutMode = 'final';
 
-    const headline =
-      outcome === 'tie'
-        ? `Dead heat with ${escapeHtml(opp.name)}!`
-        : outcome === 'win'
+    const outcome = resolveRaceOutcome({
+      selfMs: Math.round(state.elapsedMs),
+      oppMs: Math.round(opp.finishedMs),
+      selfId: raceConn?.clientId || '',
+      oppId: opp.id || '',
+      oppFinishedFirst: Boolean(opp.finishedFirst),
+    });
+
+    const diffMs = Math.abs(Math.round(state.elapsedMs) - Math.round(opp.finishedMs));
+    const diffSec = (diffMs / 1000).toFixed(2);
+    const marginText =
+      outcome === 'win'
+        ? diffMs > 0
           ? `You defeated ${escapeHtml(opp.name)} by ${diffSec}s!`
-          : `${escapeHtml(opp.name)} finished ${diffSec}s faster`;
+          : `You crossed the finish line ahead of ${escapeHtml(opp.name)}!`
+        : diffMs > 0
+          ? `${escapeHtml(opp.name)} beat you by ${diffSec}s`
+          : `${escapeHtml(opp.name)} crossed the finish line first`;
 
     vsSlot.innerHTML = `
-      <div class="race-result-banner ${outcome === 'win' ? 'is-win' : outcome === 'loss' ? 'is-loss' : 'is-waiting'}">
-        <div class="race-result-headline">
-          ${outcome === 'win' ? ICONS.trophy('#059669') : ICONS.flag()}
-          <span>${headline}</span>
+      <div class="race-verdict-hero ${outcome === 'win' ? 'is-win' : 'is-loss'}" data-sr-verdict-hero>
+        <div class="race-verdict-top">
+          <div class="race-verdict-badge ${outcome === 'win' ? 'animate-verdict-pop' : 'animate-status-shake'}">
+            ${outcome === 'win' ? ICONS.trophy('#FFFFFF') : ICONS.flag('#FFFFFF')}
+            <span>${outcome === 'win' ? 'YOU WON!' : 'YOU LOST!'}</span>
+          </div>
+          <span class="race-verdict-margin">${marginText}</span>
         </div>
+
         <div class="race-vs-grid">
-          <div class="race-vs-col ${outcome === 'win' ? 'is-winner' : ''}">
-            <span class="race-vs-label">${escapeHtml(myName)} (You)</span>
+          <div class="race-vs-col ${outcome === 'win' ? 'is-winner' : 'is-loser'}">
+            <span class="race-vs-label">${escapeHtml(myName)} (You)${state.room.selfBeginnerMode ? ' · Beginner' : ''}</span>
             <span class="race-vs-time font-mono tabular-nums">${formatStopwatch(state.elapsedMs)}</span>
             <span class="race-vs-meta tabular-nums">${myAcc.toFixed(1)}% · ${myCps.toFixed(2)} ch/s</span>
           </div>
-          <div class="race-vs-col ${outcome === 'loss' ? 'is-winner' : ''}">
-            <span class="race-vs-label">${escapeHtml(opp.name)}</span>
+          <div class="race-vs-col ${outcome === 'loss' ? 'is-winner' : 'is-loser'}">
+            <span class="race-vs-label">${escapeHtml(opp.name)}${beginnerTagHtml(opp.beginnerMode)}</span>
             <span class="race-vs-time font-mono tabular-nums">${formatStopwatch(opp.finishedMs)}</span>
             <span class="race-vs-meta tabular-nums">${(opp.accuracy ?? 100).toFixed(1)}% · ${(opp.charsPerSec ?? 0).toFixed(2)} ch/s</span>
           </div>
         </div>
       </div>
     `;
-    if (outcome === 'win') {
-      const winKey = `win:${state.room.raceId || state.session?.runId || ''}`;
-      if (lastCelebratedRunKey !== winKey) {
-        lastCelebratedRunKey = winKey;
-        spawnSparkBurst(vsSlot.querySelector('.race-result-banner') || vsSlot, 10);
+
+    const finalKey = `${outcome}:${state.room.raceId || state.session?.runId || ''}`;
+    if (lastCelebratedRunKey !== finalKey) {
+      lastCelebratedRunKey = finalKey;
+      if (outcome === 'win') {
+        spawnSparkBurst(vsSlot.querySelector('[data-sr-verdict-hero]') || vsSlot, 10);
       }
     }
   }
@@ -697,6 +1018,25 @@ export function mountSpeedrunMode(
     if (wordCountEl) {
       wordCountEl.textContent = `${currentPhrase.wordCount} words`;
     }
+
+    const refBarMount = el.body.querySelector('[data-sr-ref-bar-mount]');
+    if (refBarMount) {
+      const showBeginnerBar =
+        state.raceMode === 'room' && Boolean(state.room?.selfBeginnerMode);
+      refBarMount.classList.toggle('hidden', !showBeginnerBar);
+      if (showBeginnerBar) {
+        renderAlphabetReferenceBar(refBarMount, {
+          activeLetter: null,
+          highlightEnabled: false,
+          showLandmarks: false,
+          letterStats: {},
+          onSelectLetter: (letter) => handleKeyPress(letter),
+        });
+      } else {
+        refBarMount.innerHTML = '';
+      }
+    }
+
     updateOpponentBanner();
   }
 
@@ -1190,7 +1530,7 @@ export function mountSpeedrunMode(
             <div class="room-player-card ${opp && opp.connected ? 'is-ready' : 'is-waiting'}">
               <div class="room-player-role">${r.role === 'host' ? 'Challenger' : 'Host'}</div>
               <div class="room-player-name">${
-                opp ? escapeHtml(opp.name) : 'Waiting for opponent…'
+                opp ? `${escapeHtml(opp.name)}${beginnerTagHtml(opp.beginnerMode)}` : 'Waiting for opponent…'
               }</div>
               <div class="room-player-status ${opp && opp.connected ? 'is-ok' : 'is-wait'}">${
                 opp
@@ -1201,6 +1541,21 @@ export function mountSpeedrunMode(
               }</div>
             </div>
           </div>
+
+          <label class="lobby-beginner-card ${r.selfBeginnerMode ? 'is-enabled' : ''}" data-sr-beginner-card>
+            <input
+              type="checkbox"
+              class="lobby-beginner-checkbox"
+              data-sr-beginner-toggle
+              ${r.selfBeginnerMode ? 'checked' : ''}
+            />
+            <div class="lobby-beginner-copy">
+              <span class="lobby-beginner-title">Enable beginner mode for myself</span>
+              <span class="lobby-beginner-desc">
+                Shows the A–Z number key below your race board like Train Mode. Only affects you; runs with beginner mode enabled are not saved to the leaderboard.
+              </span>
+            </div>
+          </label>
 
           ${
             r.hostAlert
@@ -1245,6 +1600,24 @@ export function mountSpeedrunMode(
         startHostCountdown();
       });
 
+      const beginnerCb = el.body.querySelector('[data-sr-beginner-toggle]');
+      beginnerCb?.addEventListener('change', (e) => {
+        if (!state.room) return;
+        state.room.selfBeginnerMode = Boolean(e.target.checked);
+        el.body
+          .querySelector('[data-sr-beginner-card]')
+          ?.classList.toggle('is-enabled', state.room.selfBeginnerMode);
+        const nextHandle = sanitizePlayerHandle(
+          state.playerName,
+          r.role === 'host' ? 'Host' : 'Challenger'
+        );
+        raceConn?.publish('room:ready', {
+          name: nextHandle,
+          ready: true,
+          beginnerMode: state.room.selfBeginnerMode,
+        });
+      });
+
       const lobbyNameEl = el.body.querySelector('[data-sr-lobby-name]');
       lobbyNameEl?.addEventListener('input', (e) => {
         state.playerName = e.target.value;
@@ -1257,21 +1630,26 @@ export function mountSpeedrunMode(
         const trimmed = state.playerName.trim();
         if (trimmed) savePlayerName(trimmed);
         const nextHandle = sanitizePlayerHandle(trimmed, r.role === 'host' ? 'Host' : 'Challenger');
-        raceConn?.publish('room:ready', { name: nextHandle, ready: true });
+        raceConn?.publish('room:ready', {
+          name: nextHandle,
+          ready: true,
+          beginnerMode: Boolean(state.room?.selfBeginnerMode),
+        });
       });
       return;
     }
 
     if (state.stage === 'ROOM_COUNTDOWN' && state.room) {
       activeBoardCtrl = null;
-      const oppName = state.room.opponent?.name ?? 'Opponent';
+      const opp = state.room.opponent;
+      const oppName = opp?.name ?? 'Opponent';
       const myName = sanitizePlayerHandle(state.playerName, state.room.role === 'host' ? 'Host' : 'Challenger');
       el.body.innerHTML = `
         <div class="loading-box">
           <div class="countdown-num font-mono tabular-nums animate-countdown-pop" data-testid="race-countdown-value">
             ${state.room.countdownSeconds}
           </div>
-          <p class="loading-title">${escapeHtml(myName)} vs ${escapeHtml(oppName)}</p>
+          <p class="loading-title">${escapeHtml(myName)} vs ${escapeHtml(oppName)}${beginnerTagHtml(opp?.beginnerMode)}</p>
           <p class="loading-sub">Both racers share the same ${SPEEDRUN_PHRASE_COUNT} phrases · Hands on keys!</p>
         </div>
       `;
@@ -1284,7 +1662,7 @@ export function mountSpeedrunMode(
           <div class="speedrun-active-body" data-sr-active-wrap>
             ${
               state.raceMode === 'room'
-                ? '<div class="race-opponent-strip" data-sr-opponent-strip></div>'
+                ? '<div class="race-opponent-strip" data-sr-opponent-strip></div><div class="race-opp-alert-host hidden" data-sr-opp-finished-alert></div>'
                 : ''
             }
             <div class="speedrun-board-center">
@@ -1295,6 +1673,7 @@ export function mountSpeedrunMode(
               </div>
             </div>
             <div style="flex-shrink:0;" data-sr-keypad-mount></div>
+            <div class="hidden" style="flex-shrink:0;" data-sr-ref-bar-mount></div>
           </div>
         `;
         activeBoardCtrl = createUnderlineBoard(el.body.querySelector('[data-sr-board-mount]'), {
@@ -1316,11 +1695,21 @@ export function mountSpeedrunMode(
       const charsPerSec = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
       const accuracyPct = getAccuracyPct();
       const isRoom = state.raceMode === 'room' && state.room;
+      const usedBeginnerInRoom = Boolean(isRoom && state.room?.selfBeginnerMode);
       const currentUser = getCurrentGlobalUser();
       const lockedFirstName = currentUser ? extractGoogleFirstName(currentUser) : null;
 
       let saveBoxHtml = '';
-      if (state.savedRank !== null) {
+      if (usedBeginnerInRoom) {
+        saveBoxHtml = `
+          <div class="save-score-box is-beginner-excluded" data-sr-beginner-excluded>
+            <div class="control-label">Beginner Mode Enabled · Leaderboard Excluded</div>
+            <p class="save-gate-copy">
+              Your time still counts toward this 1v1 match result, but runs using Beginner Mode are not posted to the Global Leaderboard.
+            </p>
+          </div>
+        `;
+      } else if (state.savedRank !== null) {
         saveBoxHtml = `
           <div class="save-score-box is-saved" data-sr-saved-box>
             <div class="saved-badge-row">
@@ -1502,13 +1891,15 @@ export function mountSpeedrunMode(
       state.stage !== 'COMPLETED' ||
       !state.session ||
       state.savedRank !== null ||
-      state.isSubmittingGlobal
+      state.isSubmittingGlobal ||
+      (state.raceMode === 'room' && state.room?.selfBeginnerMode)
     ) {
       return;
     }
 
     const totalChars = getSessionTotalLetters();
     const accuracyPct = getAccuracyPct();
+    const letterAvgMs = computeLetterAvgMs(state.letterTimings);
     state.isSubmittingGlobal = true;
     state.saveError = null;
     renderStageBody();
@@ -1519,6 +1910,7 @@ export function mountSpeedrunMode(
         accuracy: accuracyPct,
         totalLetters: totalChars,
         mode: state.raceMode,
+        letterAvgMs,
       });
       if (destroyed) return;
       state.isSubmittingGlobal = false;
@@ -1546,8 +1938,19 @@ export function mountSpeedrunMode(
     stopTimerLoop();
     clearRejection();
     clearSoloTimers();
+    if (progressHeartbeatTimer !== null) {
+      window.clearInterval(progressHeartbeatTimer);
+      progressHeartbeatTimer = null;
+    }
+    if (spectateClockTimer !== null) {
+      window.clearInterval(spectateClockTimer);
+      spectateClockTimer = null;
+    }
+    spectateBoardCtrl = null;
+    spectateLayoutMode = '';
     timerStart = null;
     lastPhraseStart = null;
+    lastLetterReadyAt = null;
     lastProgressPhraseIdx = 0;
     lastOppCompleted = 0;
     lastSelfCompleted = 0;
@@ -1558,6 +1961,9 @@ export function mountSpeedrunMode(
     state.splits = [];
     state.totalKeystrokes = 0;
     state.correctKeystrokes = 0;
+    state.letterTotalKeystrokes = 0;
+    state.letterCorrectKeystrokes = 0;
+    state.letterTimings = {};
     state.soloCountdownSeconds = 3;
     state.isSubmittingGlobal = false;
     state.savedRank = null;
@@ -1588,6 +1994,7 @@ export function mountSpeedrunMode(
         const now = performance.now();
         timerStart = now;
         lastPhraseStart = now;
+        lastLetterReadyAt = now;
         setStage('RUNNING');
         playFeedbackTone('phrase', true);
         startTimerLoop();
@@ -1622,9 +2029,14 @@ export function mountSpeedrunMode(
     if (state.room.opponent) {
       state.room.opponent.phraseIndex = 0;
       state.room.opponent.matchedChars = 0;
+      state.room.opponent.matchedInput = '';
       state.room.opponent.totalChars = getSessionTotalLetters();
       state.room.opponent.completedPhrases = 0;
+      state.room.opponent.elapsedMs = 0;
+      state.room.opponent.elapsedSyncedAt = Date.now();
+      state.room.opponent.rejection = null;
       state.room.opponent.finishedMs = null;
+      state.room.opponent.finishedFirst = false;
       state.room.opponent.accuracy = null;
       state.room.opponent.charsPerSec = null;
     }
@@ -1649,9 +2061,11 @@ export function mountSpeedrunMode(
         const now = performance.now();
         timerStart = now;
         lastPhraseStart = now;
+        lastLetterReadyAt = now;
         setStage('RUNNING');
         playFeedbackTone('phrase', true);
         startTimerLoop();
+        startProgressHeartbeatLoop();
         renderStageBody();
       } else {
         const nextSec = Math.ceil(remainingMs / 1000);
@@ -1679,6 +2093,7 @@ export function mountSpeedrunMode(
       raceId,
       phrases: state.session.phrases,
       countdownMs: 3000,
+      hostBeginnerMode: Boolean(state.room.selfBeginnerMode),
     });
     beginCountdownUi(raceId, 3000);
   }
@@ -1693,9 +2108,14 @@ export function mountSpeedrunMode(
     if (state.room.opponent) {
       state.room.opponent.phraseIndex = 0;
       state.room.opponent.matchedChars = 0;
+      state.room.opponent.matchedInput = '';
       state.room.opponent.totalChars = getSessionTotalLetters();
       state.room.opponent.completedPhrases = 0;
+      state.room.opponent.elapsedMs = 0;
+      state.room.opponent.elapsedSyncedAt = Date.now();
+      state.room.opponent.rejection = null;
       state.room.opponent.finishedMs = null;
+      state.room.opponent.finishedFirst = false;
       state.room.opponent.accuracy = null;
       state.room.opponent.charsPerSec = null;
     }
@@ -1703,6 +2123,7 @@ export function mountSpeedrunMode(
     raceConn.publish('room:rematch', {
       hostId: raceConn.clientId,
       hostName: myName,
+      hostBeginnerMode: Boolean(state.room.selfBeginnerMode),
       phrases: nextSession.phrases,
     });
     setStage('ROOM_LOBBY');
@@ -1739,11 +2160,12 @@ export function mountSpeedrunMode(
         raceConn.publish('room:full', { targetId: ev.senderId });
         return;
       }
-      r.opponent = createEmptyOpponent(ev.senderId, p.name);
+      r.opponent = createEmptyOpponent(ev.senderId, p.name, p.beginnerMode);
       r.hostAlert = null;
       raceConn.publish('room:state', {
         hostId: raceConn.clientId,
         hostName: myName,
+        hostBeginnerMode: Boolean(r.selfBeginnerMode),
         guestId: ev.senderId,
         guestName: r.opponent.name,
         phrases: state.session?.phrases ?? [],
@@ -1779,7 +2201,11 @@ export function mountSpeedrunMode(
         totalLetters: validated.reduce((sum, item) => sum + item.letterCount, 0),
         model: 'room-sync',
       };
-      r.opponent = createEmptyOpponent(p.hostId || ev.senderId, p.hostName || 'Host');
+      r.opponent = createEmptyOpponent(
+        p.hostId || ev.senderId,
+        p.hostName || 'Host',
+        p.hostBeginnerMode
+      );
       r.hostAlert = null;
       if (state.stage === 'ROOM_LOBBY') renderStageBody();
       return;
@@ -1797,7 +2223,11 @@ export function mountSpeedrunMode(
       };
       resetRunMetrics();
       r.raceId = null;
-      r.opponent = createEmptyOpponent(p.hostId || ev.senderId, p.hostName || 'Host');
+      r.opponent = createEmptyOpponent(
+        p.hostId || ev.senderId,
+        p.hostName || 'Host',
+        p.hostBeginnerMode
+      );
       setStage('ROOM_LOBBY');
       renderStageBody();
       return;
@@ -1806,6 +2236,9 @@ export function mountSpeedrunMode(
     if (ev.type === 'room:ready') {
       if (r.opponent && r.opponent.id === ev.senderId) {
         r.opponent.name = sanitizePlayerHandle(p.name, r.opponent.name);
+        if (typeof p.beginnerMode === 'boolean') {
+          r.opponent.beginnerMode = p.beginnerMode;
+        }
         r.opponent.connected = true;
         r.opponent.lastSeenAt = Date.now();
         if (state.stage === 'ROOM_LOBBY') renderStageBody();
@@ -1825,7 +2258,9 @@ export function mountSpeedrunMode(
         model: 'room-sync',
       };
       if (!r.opponent) {
-        r.opponent = createEmptyOpponent(ev.senderId, 'Host');
+        r.opponent = createEmptyOpponent(ev.senderId, 'Host', p.hostBeginnerMode);
+      } else if (typeof p.hostBeginnerMode === 'boolean') {
+        r.opponent.beginnerMode = p.hostBeginnerMode;
       }
       beginCountdownUi(String(p.raceId || 'race-1'), Math.min(5000, Math.max(1500, Number(p.countdownMs) || 3000)));
       return;
@@ -1840,6 +2275,20 @@ export function mountSpeedrunMode(
       r.opponent.matchedChars = Math.max(0, Number(p.matchedChars) || 0);
       r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalLetters());
       r.opponent.completedPhrases = Math.max(0, Math.min(SPEEDRUN_PHRASE_COUNT, Number(p.completedPhrases) || 0));
+      if (typeof p.matchedInput === 'string') {
+        r.opponent.matchedInput = p.matchedInput.slice(0, 64);
+      }
+      if (Number.isFinite(Number(p.elapsedMs))) {
+        r.opponent.elapsedMs = Math.max(0, Number(p.elapsedMs));
+        r.opponent.elapsedSyncedAt = Date.now();
+      }
+      if (Number.isFinite(Number(p.accuracy))) {
+        r.opponent.accuracy = Number(p.accuracy);
+      }
+      if (typeof p.beginnerMode === 'boolean') {
+        r.opponent.beginnerMode = p.beginnerMode;
+      }
+      r.opponent.rejection = p.rejection && typeof p.rejection === 'object' ? p.rejection : null;
       if (state.stage === 'RUNNING') updateOpponentBanner();
       else if (state.stage === 'COMPLETED') updateCompletedRaceBanner();
       return;
@@ -1850,14 +2299,22 @@ export function mountSpeedrunMode(
       if (r.raceId && p.raceId && p.raceId !== r.raceId) return;
       r.opponent.connected = true;
       r.opponent.lastSeenAt = Date.now();
+      r.opponent.finishedFirst = state.stage === 'RUNNING';
       r.opponent.finishedMs = Math.max(100, Number(p.elapsedMs) || 100);
       r.opponent.accuracy = Number(p.accuracy) || 100;
       r.opponent.charsPerSec = Number(p.charsPerSec) || 0;
+      if (typeof p.beginnerMode === 'boolean') {
+        r.opponent.beginnerMode = p.beginnerMode;
+      }
       r.opponent.completedPhrases = SPEEDRUN_PHRASE_COUNT;
       r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalLetters());
       r.opponent.matchedChars = r.opponent.totalChars;
-      if (state.stage === 'RUNNING') updateOpponentBanner();
-      else if (state.stage === 'COMPLETED') {
+      r.opponent.matchedInput = '';
+      if (state.stage === 'RUNNING') {
+        playFeedbackTone('error', true);
+        renderHeaderAndBars();
+        updateOpponentBanner();
+      } else if (state.stage === 'COMPLETED') {
         playFeedbackTone('phrase', true);
         updateCompletedRaceBanner();
       }
@@ -1911,6 +2368,7 @@ export function mountSpeedrunMode(
       raceId: null,
       countdownSeconds: 0,
       copiedKind: null,
+      selfBeginnerMode: false,
       opponent: null,
       hostAlert: null,
     };
@@ -1988,6 +2446,7 @@ export function mountSpeedrunMode(
       raceId: null,
       countdownSeconds: 0,
       copiedKind: null,
+      selfBeginnerMode: false,
       opponent: null,
       hostAlert: null,
     };
@@ -2022,7 +2481,10 @@ export function mountSpeedrunMode(
 
       const sendJoin = () => {
         const handle = sanitizePlayerHandle(state.playerName, 'Challenger');
-        raceConn?.publish('room:join', { name: handle });
+        raceConn?.publish('room:join', {
+          name: handle,
+          beginnerMode: Boolean(state.room?.selfBeginnerMode),
+        });
       };
       sendJoin();
 
@@ -2118,6 +2580,7 @@ export function mountSpeedrunMode(
   function handleKeyPress(key) {
     if (!state.session) return;
     if (state.stage !== 'RUNNING') return;
+    if (key === 'Backspace') return;
     const currentPhrase = state.session.phrases[state.phraseIndex];
     if (!currentPhrase) return;
 
@@ -2126,22 +2589,37 @@ export function mountSpeedrunMode(
     });
     if (outcome.reason === 'ignored') return;
 
-    if (key !== 'Backspace') {
-      state.totalKeystrokes += 1;
+    const now = performance.now();
+    state.totalKeystrokes += 1;
+
+    const isSpaceStep = outcome.expectedChar === ' ' || outcome.reason === 'need_space';
+    if (!isSpaceStep) {
+      state.letterTotalKeystrokes += 1;
     }
 
     if (outcome.accepted) {
       clearRejection();
-      if (key !== 'Backspace') {
-        state.correctKeystrokes += 1;
-      }
+      state.correctKeystrokes += 1;
       state.matchedInput = outcome.nextMatchedInput;
 
+      if (outcome.expectedChar === ' ') {
+        lastLetterReadyAt = now;
+      } else if (outcome.expectedChar && outcome.expectedChar >= 'A' && outcome.expectedChar <= 'Z') {
+        state.letterCorrectKeystrokes += 1;
+        const deltaMs = Math.max(20, Math.min(15000, now - (lastLetterReadyAt ?? timerStart ?? now)));
+        lastLetterReadyAt = now;
+        const prev = state.letterTimings[outcome.expectedChar] || { totalMs: 0, count: 0 };
+        state.letterTimings[outcome.expectedChar] = {
+          totalMs: prev.totalMs + deltaMs,
+          count: prev.count + 1,
+        };
+      }
+
       if (outcome.isExactMatch) {
-        const now = performance.now();
         const phraseStart = lastPhraseStart ?? timerStart ?? now;
         const splitMs = Math.max(0, now - phraseStart);
         lastPhraseStart = now;
+        lastLetterReadyAt = now;
         state.splits.push({ phrase: currentPhrase, splitMs });
 
         if (state.phraseIndex + 1 < state.session.phrases.length) {
@@ -2154,6 +2632,10 @@ export function mountSpeedrunMode(
           publishLiveProgress(true);
         } else {
           stopTimerLoop();
+          if (progressHeartbeatTimer !== null) {
+            window.clearInterval(progressHeartbeatTimer);
+            progressHeartbeatTimer = null;
+          }
           const finalMs = timerStart !== null ? Math.max(100, now - timerStart) : Math.max(100, splitMs);
           state.elapsedMs = finalMs;
           setStage('COMPLETED');
@@ -2168,17 +2650,16 @@ export function mountSpeedrunMode(
               accuracy,
               charsPerSec,
               totalChars,
+              beginnerMode: Boolean(state.room.selfBeginnerMode),
             });
           }
           renderStageBody();
-          if (getCurrentGlobalUser()) {
+          if (getCurrentGlobalUser() && !(state.raceMode === 'room' && state.room?.selfBeginnerMode)) {
             void saveCompletedScoreGlobally();
           }
         }
       } else {
-        if (key !== 'Backspace') {
-          playFeedbackTone('correct', true);
-        }
+        playFeedbackTone('correct', true);
         renderHeaderAndBars();
         updateActiveBoard();
         publishLiveProgress(false);
@@ -2189,6 +2670,7 @@ export function mountSpeedrunMode(
       const rejectChar = outcome.attemptedKey === ' ' ? '⎵' : outcome.attemptedKey;
       renderHeaderAndBars();
       triggerRejection(slotIdx, rejectChar, outcome.reason);
+      publishLiveProgress(false);
     }
   }
 
@@ -2219,9 +2701,14 @@ export function mountSpeedrunMode(
       return;
     }
 
-    if (e.repeat && e.key !== 'Backspace') return;
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      return;
+    }
 
-    if (e.key === 'Backspace' || e.key === ' ' || /^[a-zA-Z]$/.test(e.key)) {
+    if (e.repeat) return;
+
+    if (e.key === ' ' || /^[a-zA-Z]$/.test(e.key)) {
       e.preventDefault();
       handleKeyPress(e.key);
     }
@@ -2244,7 +2731,12 @@ export function mountSpeedrunMode(
     },
     onAuthChanged: (user) => {
       if (state.stage === 'COMPLETED') {
-        if (user && state.savedRank === null && !state.isSubmittingGlobal) {
+        if (
+          user &&
+          state.savedRank === null &&
+          !state.isSubmittingGlobal &&
+          !(state.raceMode === 'room' && state.room?.selfBeginnerMode)
+        ) {
           void saveCompletedScoreGlobally();
         } else {
           renderStageBody();

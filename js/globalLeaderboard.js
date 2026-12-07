@@ -1,4 +1,4 @@
-import { SPEEDRUN_TOTAL_LETTERS } from './a1z26.js';
+import { ALPHABET, SPEEDRUN_TOTAL_LETTERS } from './a1z26.js';
 
 const FIREBASE_APP_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 const FIREBASE_AUTH_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -39,6 +39,20 @@ export function extractGoogleFirstName(user) {
   return 'Player';
 }
 
+export function sanitizeLetterAvgMs(rawMap) {
+  if (!rawMap || typeof rawMap !== 'object') return null;
+  const clean = {};
+  let hasAny = false;
+  for (const letter of ALPHABET) {
+    const val = Math.round(Number(rawMap[letter]));
+    if (Number.isFinite(val) && val >= 1 && val <= 60000) {
+      clean[letter] = val;
+      hasAny = true;
+    }
+  }
+  return hasAny ? clean : null;
+}
+
 export function sanitizeLeaderboardPayload({
   uid,
   playerName,
@@ -46,6 +60,7 @@ export function sanitizeLeaderboardPayload({
   accuracy,
   totalLetters = SPEEDRUN_TOTAL_LETTERS,
   mode = 'solo',
+  letterAvgMs = null,
 }) {
   const cleanUid = String(uid ?? '').trim().slice(0, 128);
   if (!cleanUid) {
@@ -74,13 +89,15 @@ export function sanitizeLeaderboardPayload({
   const cleanAccuracy = Number.isFinite(rawAccuracy)
     ? Math.max(1, Math.min(100, Math.round(rawAccuracy * 10) / 10))
     : 100;
+  // Speed strictly reflects 80 A-Z letters per second (never counting spaces)
   const charsPerSec = Math.max(
     0.01,
-    Math.min(100, Math.round((cleanTotalLetters / (cleanElapsed / 1000)) * 100) / 100)
+    Math.min(800, Math.round((cleanTotalLetters / (cleanElapsed / 1000)) * 100) / 100)
   );
   const cleanMode = mode === 'room' ? 'room' : 'solo';
+  const cleanLetterAvgMs = sanitizeLetterAvgMs(letterAvgMs);
 
-  return {
+  const payload = {
     uid: cleanUid,
     playerName: cleanName,
     elapsedMs: cleanElapsed,
@@ -90,6 +107,10 @@ export function sanitizeLeaderboardPayload({
     mode: cleanMode,
     isPublic: true,
   };
+  if (cleanLetterAvgMs) {
+    payload.letterAvgMs = cleanLetterAvgMs;
+  }
+  return payload;
 }
 
 function handleFirestoreError(error, operationType, path, auth) {
@@ -243,16 +264,23 @@ function normalizeDocEntry(docSnap) {
   } else if (typeof data.createdAt === 'string') {
     createdAtIso = data.createdAt;
   }
+  const elapsedMs = Number(data.elapsedMs) || 0;
+  const totalLetters = Number(data.totalLetters) || SPEEDRUN_TOTAL_LETTERS;
+  const computedCps =
+    elapsedMs > 0
+      ? Math.round((totalLetters / (elapsedMs / 1000)) * 100) / 100
+      : Number(data.charsPerSec) || 0;
   return {
     id: docSnap.id,
     uid: String(data.uid || ''),
     playerName: String(data.playerName || 'Player'),
-    elapsedMs: Number(data.elapsedMs) || 0,
+    elapsedMs,
     accuracy: Number(data.accuracy) || 100,
-    charsPerSec: Number(data.charsPerSec) || 0,
-    totalChars: Number(data.totalLetters) || SPEEDRUN_TOTAL_LETTERS,
-    totalLetters: Number(data.totalLetters) || SPEEDRUN_TOTAL_LETTERS,
+    charsPerSec: computedCps,
+    totalChars: totalLetters,
+    totalLetters,
     mode: data.mode === 'room' ? 'room' : 'solo',
+    letterAvgMs: sanitizeLetterAvgMs(data.letterAvgMs),
     createdAt: createdAtIso,
   };
 }
@@ -291,6 +319,7 @@ export async function submitGlobalLeaderboardScore({
   accuracy,
   totalLetters = SPEEDRUN_TOTAL_LETTERS,
   mode = 'solo',
+  letterAvgMs = null,
 }) {
   const { auth, db, firestoreMod } = await getFirebaseRuntime();
   if (!auth.currentUser) {
@@ -308,6 +337,7 @@ export async function submitGlobalLeaderboardScore({
     accuracy,
     totalLetters,
     mode,
+    letterAvgMs,
   });
 
   const entryId = makeFirestoreEntryId();

@@ -344,10 +344,9 @@ export function renderMobileTouchKeypad(container, onKeyPress) {
         ${TOUCH_ROWS[1].map((k) => `<button type="button" class="keypad-key" data-key="${k}">${k}</button>`).join('')}
       </div>
       <div class="keypad-row-bottom">
-        <div class="keypad-row-7">
+        <div class="keypad-row-7 is-centered">
           ${TOUCH_ROWS[2].map((k) => `<button type="button" class="keypad-key" data-key="${k}">${k}</button>`).join('')}
         </div>
-        <button type="button" aria-label="Backspace" class="keypad-backspace" data-key="Backspace">${ICONS.del()}</button>
       </div>
       <button type="button" class="keypad-space" data-key=" ">Space</button>
     </div>

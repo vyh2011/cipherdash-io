@@ -26,6 +26,28 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isValidLetterMs(m, k) {
+      return !(k in m) || (m[k] is int && m[k] >= 1 && m[k] <= 60000);
+    }
+
+    function isValidLetterTimings(m) {
+      return m is map
+        && m.size() <= 26
+        && m.keys().hasOnly([
+          'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+          'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'
+        ])
+        && isValidLetterMs(m, 'A') && isValidLetterMs(m, 'B') && isValidLetterMs(m, 'C')
+        && isValidLetterMs(m, 'D') && isValidLetterMs(m, 'E') && isValidLetterMs(m, 'F')
+        && isValidLetterMs(m, 'G') && isValidLetterMs(m, 'H') && isValidLetterMs(m, 'I')
+        && isValidLetterMs(m, 'J') && isValidLetterMs(m, 'K') && isValidLetterMs(m, 'L')
+        && isValidLetterMs(m, 'M') && isValidLetterMs(m, 'N') && isValidLetterMs(m, 'O')
+        && isValidLetterMs(m, 'P') && isValidLetterMs(m, 'Q') && isValidLetterMs(m, 'R')
+        && isValidLetterMs(m, 'S') && isValidLetterMs(m, 'T') && isValidLetterMs(m, 'U')
+        && isValidLetterMs(m, 'V') && isValidLetterMs(m, 'W') && isValidLetterMs(m, 'X')
+        && isValidLetterMs(m, 'Y') && isValidLetterMs(m, 'Z');
+    }
+
     function isValidLeaderboardEntry(data) {
       return data.keys().hasAll([
           'uid',
@@ -47,7 +69,8 @@ service cloud.firestore {
           'totalLetters',
           'mode',
           'isPublic',
-          'createdAt'
+          'createdAt',
+          'letterAvgMs'
         ])
         && data.uid is string
         && data.uid.size() > 0
@@ -64,14 +87,15 @@ service cloud.firestore {
         && data.accuracy <= 100
         && data.charsPerSec is number
         && data.charsPerSec > 0
-        && data.charsPerSec <= 100
+        && data.charsPerSec <= 800
         && data.totalLetters is int
         && data.totalLetters == 80
         && data.mode is string
         && data.mode in ['solo', 'room']
         && data.isPublic is bool
         && data.isPublic == true
-        && data.createdAt == request.time;
+        && data.createdAt == request.time
+        && (!('letterAvgMs' in data) || isValidLetterTimings(data.letterAvgMs));
     }
 
     match /leaderboard_entries/{entryId} {

@@ -47,6 +47,10 @@
           "type": "string",
           "format": "date-time",
           "description": "Server-assigned submission timestamp."
+        },
+        "letterAvgMs": {
+          "type": "object",
+          "description": "Average typed time in milliseconds per letter A-Z for this speedrun."
         }
       },
       "required": [

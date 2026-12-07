@@ -7,6 +7,8 @@ import {
   SPEEDRUN_PHRASE_COUNT,
   SPEEDRUN_TOTAL_LETTERS,
   applyDecodedKeyPress,
+  computeLetterAvgMs,
+  computeLetterHeatmapColors,
   countPhraseLetters,
   countSessionLetters,
   decodeA1Z26,
@@ -19,6 +21,7 @@ import {
   numberToLetter,
   parseCipherWords,
   pickNextTrainingLetter,
+  resolveRaceOutcome,
   validateSpeedrunPhrases,
 } from '../js/a1z26.js';
 import {
@@ -28,7 +31,11 @@ import {
   CLEAN_INTERMEDIATE_WORDS,
   DICTIONARY_SET,
 } from '../js/dictionary.js';
-import { extractGoogleFirstName, sanitizeLeaderboardPayload } from '../js/globalLeaderboard.js';
+import {
+  extractGoogleFirstName,
+  sanitizeLeaderboardPayload,
+  sanitizeLetterAvgMs,
+} from '../js/globalLeaderboard.js';
 import {
   generateRoomCode,
   normalizeRoomCode,
@@ -108,6 +115,11 @@ test('evaluateArcadeKeystroke handles drops, rejections, and autoSkipSpace', () 
 
   const done = evaluateArcadeKeystroke('CAT', 'CA', 't');
   assert.equal(done.isExactMatch, true);
+
+  const backspaceBlocked = evaluateArcadeKeystroke('CAT DOG', 'CA', 'Backspace');
+  assert.equal(backspaceBlocked.accepted, false);
+  assert.equal(backspaceBlocked.reason, 'ignored');
+  assert.equal(backspaceBlocked.nextMatchedInput, 'CA');
 });
 
 test('formatStopwatch and pickNextTrainingLetter behave deterministically', () => {
@@ -314,4 +326,67 @@ test('extractGoogleFirstName extracts non-editable first name with email fallbac
   assert.equal(extractGoogleFirstName({ displayName: '  Alice  Marie  Smith ', email: '' }), 'Alice');
   assert.equal(extractGoogleFirstName({ displayName: '', email: 'jordan.lee@example.com' }), 'Jordan');
   assert.equal(extractGoogleFirstName({ displayName: '', email: '' }), 'Player');
+});
+
+test('computeLetterAvgMs and computeLetterHeatmapColors shade slower letters yellow -> orange -> red', () => {
+  const avgMs = computeLetterAvgMs({
+    A: { totalMs: 600, count: 2 },
+    B: { totalMs: 320, count: 1 },
+    C: { totalMs: 420, count: 1 }, // mildly slow
+    D: { totalMs: 620, count: 1 }, // moderately slow
+    E: { totalMs: 1200, count: 1 }, // slowest
+    Z: { totalMs: -10, count: 0 }, // ignored
+  });
+  assert.deepEqual(avgMs, { A: 300, B: 320, C: 420, D: 620, E: 1200 });
+
+  const heatmap = computeLetterHeatmapColors({
+    A: 300,
+    B: 310,
+    C: 320,
+    D: 305,
+    E: 315,
+    F: 430, // yellow range
+    G: 650, // orange range
+    H: 1350, // red range
+  });
+  assert.equal(heatmap.A.level, 'normal');
+  assert.equal(heatmap.F.level, 'yellow');
+  assert.equal(heatmap.G.level, 'orange');
+  assert.equal(heatmap.H.level, 'red');
+  assert.equal(heatmap.Z.level, 'none');
+  assert.equal(heatmap.Z.avgMs, null);
+});
+
+test('sanitizeLetterAvgMs and sanitizeLeaderboardPayload validate letter timings and space-excluded speed', () => {
+  assert.equal(sanitizeLetterAvgMs(null), null);
+  assert.deepEqual(sanitizeLetterAvgMs({ A: 245.4, Z: 900, bad: 100, B: 0 }), { A: 245, Z: 900 });
+
+  const withTimings = sanitizeLeaderboardPayload({
+    uid: 'user-xyz',
+    playerName: 'Taylor',
+    elapsedMs: 10000, // 80 / 10 = 8.00 ch/s
+    accuracy: 96.5,
+    totalLetters: SPEEDRUN_TOTAL_LETTERS,
+    mode: 'solo',
+    letterAvgMs: { A: 250, Q: 880 },
+  });
+  assert.equal(withTimings.charsPerSec, 8);
+  assert.deepEqual(withTimings.letterAvgMs, { A: 250, Q: 880 });
+});
+
+test('resolveRaceOutcome always produces a winner and loser without ties', () => {
+  assert.equal(resolveRaceOutcome({ selfMs: 12000, oppMs: 12001 }), 'win');
+  assert.equal(resolveRaceOutcome({ selfMs: 12002, oppMs: 12001 }), 'loss');
+  assert.equal(
+    resolveRaceOutcome({ selfMs: 12000, oppMs: 12000, oppFinishedFirst: true }),
+    'loss'
+  );
+  assert.equal(
+    resolveRaceOutcome({ selfMs: 12000, oppMs: 12000, selfId: 'a', oppId: 'b', oppFinishedFirst: false }),
+    'win'
+  );
+  assert.equal(
+    resolveRaceOutcome({ selfMs: 12000, oppMs: 12000, selfId: 'b', oppId: 'a', oppFinishedFirst: false }),
+    'loss'
+  );
 });
