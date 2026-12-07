@@ -30,8 +30,10 @@ import {
   buildRoomInviteUrl,
   connectRaceRoom,
   generateRoomCode,
+  isRoomLeaderboardEligible,
   normalizeRoomCode,
   sanitizePlayerHandle,
+  shouldShowRoomBeginnerKey,
   validateRemoteRacePhrases,
 } from './raceClient.js';
 import { playFeedbackTone } from './sound.js';
@@ -59,10 +61,18 @@ function escapeHtml(str) {
 }
 
 function beginnerTagHtml(enabled) {
-  return enabled ? ' <span class="beginner-mode-tag">(Using Beginner Mode)</span>' : '';
+  return enabled === false
+    ? ' <span class="expert-mode-tag">(Expert Mode)</span>'
+    : ' <span class="beginner-mode-tag">(Using Beginner Mode)</span>';
 }
 
-function createEmptyOpponent(id, name, beginnerMode = false) {
+function resolveRemoteBeginnerMode(expertFlag, beginnerFlag, fallback = true) {
+  if (typeof expertFlag === 'boolean') return !expertFlag;
+  if (typeof beginnerFlag === 'boolean') return beginnerFlag;
+  return fallback;
+}
+
+function createEmptyOpponent(id, name, beginnerMode = true) {
   return {
     id,
     name: sanitizePlayerHandle(name, 'Opponent'),
@@ -139,7 +149,7 @@ export function mountSpeedrunMode(
     savedRank: null,
     savedPlayerName: null,
     savedEntryId: null,
-    room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, selfBeginnerMode, opponent, hostAlert }
+    room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, selfExpertMode, opponent, hostAlert }
   };
 
   let timerStart = null;
@@ -365,6 +375,7 @@ export function mountSpeedrunMode(
   }
 
   function getMyProgressSnapshot() {
+    const selfExpert = Boolean(state.room?.selfExpertMode);
     if (!state.session?.phrases) {
       return {
         phraseIndex: 0,
@@ -375,7 +386,8 @@ export function mountSpeedrunMode(
         elapsedMs: 0,
         accuracy: 100,
         rejection: null,
-        beginnerMode: Boolean(state.room?.selfBeginnerMode),
+        expertMode: selfExpert,
+        beginnerMode: !selfExpert,
       };
     }
     let matchedBefore = 0;
@@ -400,7 +412,8 @@ export function mountSpeedrunMode(
       elapsedMs: Math.round(state.elapsedMs),
       accuracy: getAccuracyPct(),
       rejection: state.rejection,
-      beginnerMode: Boolean(state.room?.selfBeginnerMode),
+      expertMode: selfExpert,
+      beginnerMode: !selfExpert,
     };
   }
 
@@ -968,7 +981,7 @@ export function mountSpeedrunMode(
 
         <div class="race-vs-grid">
           <div class="race-vs-col ${outcome === 'win' ? 'is-winner' : 'is-loser'}">
-            <span class="race-vs-label">${escapeHtml(myName)} (You)${state.room.selfBeginnerMode ? ' · Beginner' : ''}</span>
+            <span class="race-vs-label">${escapeHtml(myName)} (You)${state.room.selfExpertMode ? ' · Expert' : ' · Beginner'}</span>
             <span class="race-vs-time font-mono tabular-nums">${formatStopwatch(state.elapsedMs)}</span>
             <span class="race-vs-meta tabular-nums">${myAcc.toFixed(1)}% · ${myCps.toFixed(2)} ch/s</span>
           </div>
@@ -1028,8 +1041,10 @@ export function mountSpeedrunMode(
 
     const refBarMount = el.body.querySelector('[data-sr-ref-bar-mount]');
     if (refBarMount) {
-      const showBeginnerBar =
-        state.raceMode === 'room' && Boolean(state.room?.selfBeginnerMode);
+      const showBeginnerBar = shouldShowRoomBeginnerKey({
+        raceMode: state.raceMode,
+        selfExpertMode: state.room?.selfExpertMode,
+      });
       refBarMount.classList.toggle('hidden', !showBeginnerBar);
       if (showBeginnerBar) {
         renderAlphabetReferenceBar(refBarMount, {
@@ -1551,17 +1566,17 @@ export function mountSpeedrunMode(
             </div>
           </div>
 
-          <label class="lobby-beginner-card ${r.selfBeginnerMode ? 'is-enabled' : ''}" data-sr-beginner-card>
+          <label class="lobby-beginner-card ${r.selfExpertMode ? 'is-enabled' : ''}" data-sr-expert-card>
             <input
               type="checkbox"
               class="lobby-beginner-checkbox"
-              data-sr-beginner-toggle
-              ${r.selfBeginnerMode ? 'checked' : ''}
+              data-sr-expert-toggle
+              ${r.selfExpertMode ? 'checked' : ''}
             />
             <div class="lobby-beginner-copy">
-              <span class="lobby-beginner-title">Enable beginner mode for myself</span>
+              <span class="lobby-beginner-title">Enable Expert Mode</span>
               <span class="lobby-beginner-desc">
-                Shows the ${isMorse ? 'A–Z Morse key' : 'A–Z number key'} below your race board like Train Mode. Only affects you; runs with beginner mode enabled are not saved to the leaderboard.
+                Hides the ${isMorse ? 'A–Z Morse key' : 'A–Z number key'} below your race board during this 1v1 match. Only runs with Expert Mode enabled are saved to the Global Leaderboard.
               </span>
             </div>
           </label>
@@ -1609,13 +1624,13 @@ export function mountSpeedrunMode(
         startHostCountdown();
       });
 
-      const beginnerCb = el.body.querySelector('[data-sr-beginner-toggle]');
-      beginnerCb?.addEventListener('change', (e) => {
+      const expertCb = el.body.querySelector('[data-sr-expert-toggle]');
+      expertCb?.addEventListener('change', (e) => {
         if (!state.room) return;
-        state.room.selfBeginnerMode = Boolean(e.target.checked);
+        state.room.selfExpertMode = Boolean(e.target.checked);
         el.body
-          .querySelector('[data-sr-beginner-card]')
-          ?.classList.toggle('is-enabled', state.room.selfBeginnerMode);
+          .querySelector('[data-sr-expert-card]')
+          ?.classList.toggle('is-enabled', state.room.selfExpertMode);
         const nextHandle = sanitizePlayerHandle(
           state.playerName,
           r.role === 'host' ? 'Host' : 'Challenger'
@@ -1623,7 +1638,8 @@ export function mountSpeedrunMode(
         raceConn?.publish('room:ready', {
           name: nextHandle,
           ready: true,
-          beginnerMode: state.room.selfBeginnerMode,
+          expertMode: state.room.selfExpertMode,
+          beginnerMode: !state.room.selfExpertMode,
         });
       });
 
@@ -1639,10 +1655,12 @@ export function mountSpeedrunMode(
         const trimmed = state.playerName.trim();
         if (trimmed) savePlayerName(trimmed);
         const nextHandle = sanitizePlayerHandle(trimmed, r.role === 'host' ? 'Host' : 'Challenger');
+        const selfExpert = Boolean(state.room?.selfExpertMode);
         raceConn?.publish('room:ready', {
           name: nextHandle,
           ready: true,
-          beginnerMode: Boolean(state.room?.selfBeginnerMode),
+          expertMode: selfExpert,
+          beginnerMode: !selfExpert,
         });
       });
       return;
@@ -1705,17 +1723,20 @@ export function mountSpeedrunMode(
       const charsPerSec = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
       const accuracyPct = getAccuracyPct();
       const isRoom = state.raceMode === 'room' && state.room;
-      const usedBeginnerInRoom = Boolean(isRoom && state.room?.selfBeginnerMode);
+      const excludedInRoom = !isRoomLeaderboardEligible({
+        raceMode: state.raceMode,
+        selfExpertMode: state.room?.selfExpertMode,
+      });
       const currentUser = getCurrentGlobalUser();
       const lockedFirstName = currentUser ? extractGoogleFirstName(currentUser) : null;
 
       let saveBoxHtml = '';
-      if (usedBeginnerInRoom) {
+      if (excludedInRoom) {
         saveBoxHtml = `
-          <div class="save-score-box is-beginner-excluded" data-sr-beginner-excluded>
-            <div class="control-label">Beginner Mode Enabled · Leaderboard Excluded</div>
+          <div class="save-score-box is-beginner-excluded" data-sr-expert-excluded>
+            <div class="control-label">Expert Mode Disabled · Leaderboard Excluded</div>
             <p class="save-gate-copy">
-              Your time still counts toward this 1v1 match result, but runs using Beginner Mode are not posted to the Global Leaderboard.
+              Your time still counts toward this 1v1 match result, but 1v1 runs require Expert Mode enabled to be posted to the Global Leaderboard.
             </p>
           </div>
         `;
@@ -1902,7 +1923,10 @@ export function mountSpeedrunMode(
       !state.session ||
       state.savedRank !== null ||
       state.isSubmittingGlobal ||
-      (state.raceMode === 'room' && state.room?.selfBeginnerMode)
+      !isRoomLeaderboardEligible({
+        raceMode: state.raceMode,
+        selfExpertMode: state.room?.selfExpertMode,
+      })
     ) {
       return;
     }
@@ -2100,11 +2124,13 @@ export function mountSpeedrunMode(
     if (!state.room || state.room.role !== 'host' || !state.session || !raceConn) return;
     if (!state.room.opponent || !state.room.opponent.connected) return;
     const raceId = `race-${Date.now().toString(36)}`;
+    const selfExpert = Boolean(state.room.selfExpertMode);
     raceConn.publish('race:countdown', {
       raceId,
       phrases: state.session.phrases,
       countdownMs: 3000,
-      hostBeginnerMode: Boolean(state.room.selfBeginnerMode),
+      hostExpertMode: selfExpert,
+      hostBeginnerMode: !selfExpert,
     });
     beginCountdownUi(raceId, 3000);
   }
@@ -2131,10 +2157,12 @@ export function mountSpeedrunMode(
       state.room.opponent.charsPerSec = null;
     }
     const myName = sanitizePlayerHandle(state.playerName, 'Host');
+    const selfExpert = Boolean(state.room.selfExpertMode);
     raceConn.publish('room:rematch', {
       hostId: raceConn.clientId,
       hostName: myName,
-      hostBeginnerMode: Boolean(state.room.selfBeginnerMode),
+      hostExpertMode: selfExpert,
+      hostBeginnerMode: !selfExpert,
       phrases: nextSession.phrases,
     });
     setStage('ROOM_LOBBY');
@@ -2171,12 +2199,18 @@ export function mountSpeedrunMode(
         raceConn.publish('room:full', { targetId: ev.senderId });
         return;
       }
-      r.opponent = createEmptyOpponent(ev.senderId, p.name, p.beginnerMode);
+      r.opponent = createEmptyOpponent(
+        ev.senderId,
+        p.name,
+        resolveRemoteBeginnerMode(p.expertMode, p.beginnerMode, true)
+      );
       r.hostAlert = null;
+      const selfExpert = Boolean(r.selfExpertMode);
       raceConn.publish('room:state', {
         hostId: raceConn.clientId,
         hostName: myName,
-        hostBeginnerMode: Boolean(r.selfBeginnerMode),
+        hostExpertMode: selfExpert,
+        hostBeginnerMode: !selfExpert,
         guestId: ev.senderId,
         guestName: r.opponent.name,
         phrases: state.session?.phrases ?? [],
@@ -2215,7 +2249,7 @@ export function mountSpeedrunMode(
       r.opponent = createEmptyOpponent(
         p.hostId || ev.senderId,
         p.hostName || 'Host',
-        p.hostBeginnerMode
+        resolveRemoteBeginnerMode(p.hostExpertMode, p.hostBeginnerMode, true)
       );
       r.hostAlert = null;
       if (state.stage === 'ROOM_LOBBY') renderStageBody();
@@ -2237,7 +2271,7 @@ export function mountSpeedrunMode(
       r.opponent = createEmptyOpponent(
         p.hostId || ev.senderId,
         p.hostName || 'Host',
-        p.hostBeginnerMode
+        resolveRemoteBeginnerMode(p.hostExpertMode, p.hostBeginnerMode, true)
       );
       setStage('ROOM_LOBBY');
       renderStageBody();
@@ -2247,8 +2281,12 @@ export function mountSpeedrunMode(
     if (ev.type === 'room:ready') {
       if (r.opponent && r.opponent.id === ev.senderId) {
         r.opponent.name = sanitizePlayerHandle(p.name, r.opponent.name);
-        if (typeof p.beginnerMode === 'boolean') {
-          r.opponent.beginnerMode = p.beginnerMode;
+        if (typeof p.expertMode === 'boolean' || typeof p.beginnerMode === 'boolean') {
+          r.opponent.beginnerMode = resolveRemoteBeginnerMode(
+            p.expertMode,
+            p.beginnerMode,
+            r.opponent.beginnerMode
+          );
         }
         r.opponent.connected = true;
         r.opponent.lastSeenAt = Date.now();
@@ -2269,9 +2307,20 @@ export function mountSpeedrunMode(
         model: 'room-sync',
       };
       if (!r.opponent) {
-        r.opponent = createEmptyOpponent(ev.senderId, 'Host', p.hostBeginnerMode);
-      } else if (typeof p.hostBeginnerMode === 'boolean') {
-        r.opponent.beginnerMode = p.hostBeginnerMode;
+        r.opponent = createEmptyOpponent(
+          ev.senderId,
+          'Host',
+          resolveRemoteBeginnerMode(p.hostExpertMode, p.hostBeginnerMode, true)
+        );
+      } else if (
+        typeof p.hostExpertMode === 'boolean' ||
+        typeof p.hostBeginnerMode === 'boolean'
+      ) {
+        r.opponent.beginnerMode = resolveRemoteBeginnerMode(
+          p.hostExpertMode,
+          p.hostBeginnerMode,
+          r.opponent.beginnerMode
+        );
       }
       beginCountdownUi(String(p.raceId || 'race-1'), Math.min(5000, Math.max(1500, Number(p.countdownMs) || 3000)));
       return;
@@ -2296,8 +2345,12 @@ export function mountSpeedrunMode(
       if (Number.isFinite(Number(p.accuracy))) {
         r.opponent.accuracy = Number(p.accuracy);
       }
-      if (typeof p.beginnerMode === 'boolean') {
-        r.opponent.beginnerMode = p.beginnerMode;
+      if (typeof p.expertMode === 'boolean' || typeof p.beginnerMode === 'boolean') {
+        r.opponent.beginnerMode = resolveRemoteBeginnerMode(
+          p.expertMode,
+          p.beginnerMode,
+          r.opponent.beginnerMode
+        );
       }
       r.opponent.rejection = p.rejection && typeof p.rejection === 'object' ? p.rejection : null;
       if (state.stage === 'RUNNING') updateOpponentBanner();
@@ -2314,8 +2367,12 @@ export function mountSpeedrunMode(
       r.opponent.finishedMs = Math.max(100, Number(p.elapsedMs) || 100);
       r.opponent.accuracy = Number(p.accuracy) || 100;
       r.opponent.charsPerSec = Number(p.charsPerSec) || 0;
-      if (typeof p.beginnerMode === 'boolean') {
-        r.opponent.beginnerMode = p.beginnerMode;
+      if (typeof p.expertMode === 'boolean' || typeof p.beginnerMode === 'boolean') {
+        r.opponent.beginnerMode = resolveRemoteBeginnerMode(
+          p.expertMode,
+          p.beginnerMode,
+          r.opponent.beginnerMode
+        );
       }
       r.opponent.completedPhrases = SPEEDRUN_PHRASE_COUNT;
       r.opponent.totalChars = Math.max(1, Number(p.totalChars) || getSessionTotalLetters());
@@ -2379,7 +2436,7 @@ export function mountSpeedrunMode(
       raceId: null,
       countdownSeconds: 0,
       copiedKind: null,
-      selfBeginnerMode: false,
+      selfExpertMode: false,
       opponent: null,
       hostAlert: null,
     };
@@ -2458,7 +2515,7 @@ export function mountSpeedrunMode(
       raceId: null,
       countdownSeconds: 0,
       copiedKind: null,
-      selfBeginnerMode: false,
+      selfExpertMode: false,
       opponent: null,
       hostAlert: null,
     };
@@ -2494,9 +2551,11 @@ export function mountSpeedrunMode(
 
       const sendJoin = () => {
         const handle = sanitizePlayerHandle(state.playerName, 'Challenger');
+        const selfExpert = Boolean(state.room?.selfExpertMode);
         raceConn?.publish('room:join', {
           name: handle,
-          beginnerMode: Boolean(state.room?.selfBeginnerMode),
+          expertMode: selfExpert,
+          beginnerMode: !selfExpert,
         });
       };
       sendJoin();
@@ -2657,17 +2716,25 @@ export function mountSpeedrunMode(
             const totalChars = getSessionTotalLetters();
             const accuracy = getAccuracyPct();
             const charsPerSec = finalMs > 0 ? Math.round((totalChars / (finalMs / 1000)) * 100) / 100 : 0;
+            const selfExpert = Boolean(state.room.selfExpertMode);
             raceConn.publish('race:finish', {
               raceId: state.room.raceId,
               elapsedMs: Math.round(finalMs),
               accuracy,
               charsPerSec,
               totalChars,
-              beginnerMode: Boolean(state.room.selfBeginnerMode),
+              expertMode: selfExpert,
+              beginnerMode: !selfExpert,
             });
           }
           renderStageBody();
-          if (getCurrentGlobalUser() && !(state.raceMode === 'room' && state.room?.selfBeginnerMode)) {
+          if (
+            getCurrentGlobalUser() &&
+            isRoomLeaderboardEligible({
+              raceMode: state.raceMode,
+              selfExpertMode: state.room?.selfExpertMode,
+            })
+          ) {
             void saveCompletedScoreGlobally();
           }
         }
@@ -2748,7 +2815,10 @@ export function mountSpeedrunMode(
           user &&
           state.savedRank === null &&
           !state.isSubmittingGlobal &&
-          !(state.raceMode === 'room' && state.room?.selfBeginnerMode)
+          isRoomLeaderboardEligible({
+            raceMode: state.raceMode,
+            selfExpertMode: state.room?.selfExpertMode,
+          })
         ) {
           void saveCompletedScoreGlobally();
         } else {

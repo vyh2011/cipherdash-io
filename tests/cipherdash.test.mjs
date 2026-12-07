@@ -49,8 +49,10 @@ import {
 import {
   generateRoomCode,
   getRoomTopicPrefix,
+  isRoomLeaderboardEligible,
   normalizeRoomCode,
   sanitizePlayerHandle,
+  shouldShowRoomBeginnerKey,
   validateRemoteRacePhrases,
 } from '../js/raceClient.js';
 import {
@@ -469,3 +471,20 @@ test('Morse training, 80-letter speedrun generation, room topic, and leaderboard
   assert.notEqual(getRoomTopicPrefix('a1z26'), getRoomTopicPrefix('morse'));
   assert.match(getRoomTopicPrefix('morse'), /morse/);
 });
+
+test('1v1 Expert Mode defaults off (shows beginner key, excludes leaderboard) while Solo Speedrun stays unchanged', () => {
+  // 1v1 Live Race with Expert Mode disabled (new default)
+  assert.equal(shouldShowRoomBeginnerKey({ raceMode: 'room', selfExpertMode: false }), true);
+  assert.equal(isRoomLeaderboardEligible({ raceMode: 'room', selfExpertMode: false }), false);
+
+  // 1v1 Live Race with Expert Mode enabled
+  assert.equal(shouldShowRoomBeginnerKey({ raceMode: 'room', selfExpertMode: true }), false);
+  assert.equal(isRoomLeaderboardEligible({ raceMode: 'room', selfExpertMode: true }), true);
+
+  // Solo Speedrun is completely unaffected (never shows beginner key bar, always eligible for leaderboard)
+  assert.equal(shouldShowRoomBeginnerKey({ raceMode: 'solo', selfExpertMode: false }), false);
+  assert.equal(shouldShowRoomBeginnerKey({ raceMode: 'solo', selfExpertMode: true }), false);
+  assert.equal(isRoomLeaderboardEligible({ raceMode: 'solo', selfExpertMode: false }), true);
+  assert.equal(isRoomLeaderboardEligible({ raceMode: 'solo', selfExpertMode: true }), true);
+});
+

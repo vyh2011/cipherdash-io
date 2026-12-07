@@ -59,6 +59,15 @@ export function sanitizePlayerHandle(raw, fallback = 'Player') {
   return cleaned || fallback;
 }
 
+export function isRoomLeaderboardEligible({ raceMode = 'solo', selfExpertMode = false } = {}) {
+  if (raceMode !== 'room') return true;
+  return Boolean(selfExpertMode);
+}
+
+export function shouldShowRoomBeginnerKey({ raceMode = 'solo', selfExpertMode = false } = {}) {
+  return raceMode === 'room' && !Boolean(selfExpertMode);
+}
+
 export function validateRemoteRacePhrases(rawPhrases, cipherMode = 'a1z26') {
   if (!Array.isArray(rawPhrases)) return null;
   const normalized = [];

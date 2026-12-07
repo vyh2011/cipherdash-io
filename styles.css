@@ -2565,7 +2565,7 @@ body.is-focus-mode,
   color: var(--text-secondary);
 }
 
-/* 1v1 Beginner Mode Checkbox & Green Tag */
+/* 1v1 Beginner / Expert Mode Checkbox & Status Tags */
 .beginner-mode-tag {
   display: inline-block;
   margin-left: 0.25rem;
@@ -2573,6 +2573,17 @@ body.is-focus-mode,
   font-size: 0.6875rem;
   font-weight: 700;
   color: var(--emerald-600);
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+.expert-mode-tag {
+  display: inline-block;
+  margin-left: 0.25rem;
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: var(--blue-600);
   white-space: nowrap;
   vertical-align: baseline;
 }
@@ -2774,6 +2785,10 @@ body.is-focus-mode,
 
 .spectate-window-title .beginner-mode-tag {
   color: #6ee7b7;
+}
+
+.spectate-window-title .expert-mode-tag {
+  color: var(--blue-300);
 }
 
 .spectate-live-tag {
