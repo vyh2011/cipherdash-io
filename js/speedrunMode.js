@@ -107,6 +107,7 @@ export function mountSpeedrunMode(
     openRaceTab = null,
     onActiveChange,
     onFocusModeChange,
+    onLobbyAmbientChange,
   }
 ) {
   const isMorse = cipherMode === 'morse';
@@ -221,8 +222,10 @@ export function mountSpeedrunMode(
       s === 'ROOM_LOBBY' ||
       s === 'ROOM_COUNTDOWN' ||
       (s === 'IDLE' && state.raceModalOpen);
+    const lobbyAmbient = s === 'ROOM_LOBBY';
     onActiveChange?.(active);
     onFocusModeChange?.(focus);
+    onLobbyAmbientChange?.(lobbyAmbient);
   }
 
   function setStage(nextStage) {
@@ -2866,6 +2869,7 @@ export function mountSpeedrunMode(
       renderModals();
       onActiveChange?.(false);
       onFocusModeChange?.(false);
+      onLobbyAmbientChange?.(false);
       window.removeEventListener('keydown', onKeyDown);
       stopTimerLoop();
       clearRejection();

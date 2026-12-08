@@ -7,10 +7,61 @@ import {
   signInWithGoogleForLeaderboard,
 } from './globalLeaderboard.js';
 import { renderLeaderboardView } from './leaderboardView.js';
+import { MORSE_ALPHABET_MAP } from './morse.js';
 import { normalizeRoomCode } from './raceClient.js';
 import { mountSpeedrunMode } from './speedrunMode.js';
 import { savePlayerName } from './storage.js';
 import { mountTrainMode } from './trainMode.js';
+
+export const MODE_NAV_ORDER = Object.freeze({
+  train: 0,
+  speedrun: 1,
+  leaderboard: 2,
+});
+
+export function getModeSlideDirection(fromMode, toMode) {
+  const fromIdx = MODE_NAV_ORDER[fromMode];
+  const toIdx = MODE_NAV_ORDER[toMode];
+  if (fromIdx === undefined || toIdx === undefined || fromIdx === toIdx) {
+    return null;
+  }
+  return toIdx > fromIdx ? 'left' : 'right';
+}
+
+const MORSE_SPACE_SYMBOLS = Object.freeze(Object.values(MORSE_ALPHABET_MAP));
+
+export function buildLobbySpaceSymbols(cipherMode = 'a1z26', count = 36) {
+  const pool =
+    cipherMode === 'morse'
+      ? MORSE_SPACE_SYMBOLS
+      : Array.from({ length: 26 }, (_, i) => String(i + 1));
+  const total = Math.max(1, Number(count) || 36);
+  const goldenAngle = 2.399963229728653; // radians (~137.508 deg)
+  const items = [];
+  for (let i = 0; i < total; i++) {
+    const symbolIdx = (i * 7 + Math.floor(i / 26) * 3) % pool.length;
+    const angle = (i * goldenAngle) % (Math.PI * 2);
+    const radiusScale = 56 + (i % 4) * 3.8; // 56..67.4 vw/vh -> cleanly reaches viewport edge
+    const txVw = Math.round(Math.cos(angle) * radiusScale * 100) / 100;
+    const tyVh = Math.round(Math.sin(angle) * radiusScale * 100) / 100;
+    const durationSec = Math.round((15.5 + (i % 6) * 1.85) * 100) / 100;
+    const delaySec = Math.round(-((i / total) * durationSec) * 100) / 100;
+    const endScale = Math.round((1.38 + (i % 5) * 0.16) * 100) / 100;
+    const peakOpacity = Math.round((0.22 + (i % 4) * 0.045) * 100) / 100;
+    const fontSizeRem = Math.round((0.95 + (i % 3) * 0.18) * 100) / 100;
+    items.push({
+      text: pool[symbolIdx],
+      txVw,
+      tyVh,
+      durationSec,
+      delaySec,
+      endScale,
+      peakOpacity,
+      fontSizeRem,
+    });
+  }
+  return items;
+}
 
 function getInitialRoute() {
   const params = new URLSearchParams(window.location.search);
@@ -34,16 +85,33 @@ function initApp() {
   const appShellEl = document.getElementById('app-shell');
   const headerEl = document.getElementById('app-header');
   const mainEl = document.getElementById('app-main');
+  const spaceFieldEl = document.querySelector('[data-lobby-space-field]');
   const brandBtn = document.getElementById('brand-home-btn');
   const ctaWrap = document.getElementById('header-cta-wrap');
   const signInBtn = document.getElementById('header-signin-btn');
   const ctaBtn = document.getElementById('header-cta-btn');
   const navButtons = Array.from(document.querySelectorAll('[data-nav-mode]'));
 
+  if (spaceFieldEl) {
+    const driftItems = buildLobbySpaceSymbols(cipherMode, 36);
+    spaceFieldEl.innerHTML = driftItems
+      .map(
+        (item) => `
+          <span
+            class="space-drift-symbol ${cipherMode === 'morse' ? 'is-morse' : ''}"
+            style="--tx:${item.txVw}vw;--ty:${item.tyVh}vh;--dur:${item.durationSec}s;--delay:${item.delaySec}s;--end-scale:${item.endScale};--peak-opacity:${item.peakOpacity};font-size:${item.fontSizeRem}rem;"
+          >${item.text}</span>
+        `
+      )
+      .join('');
+  }
+
   const initial = getInitialRoute();
   let mode = initial.mode;
+  let hasMountedOnce = false;
   let isSpeedrunActive = false;
   let isFocusMode = false;
+  let isLobbyAmbient = false;
 
   let globalLeaderboard = [];
   let isGlobalLoading = true;
@@ -54,11 +122,16 @@ function initApp() {
 
   let cleanupCurrentView = null;
   let activeSpeedrunCtrl = null;
+  let currentStageSlot = null;
+  let leaderboardMountEl = null;
 
   function syncFocusShell() {
     const focusActive = mode === 'speedrun' && isFocusMode;
+    const lobbyActive = mode === 'speedrun' && isLobbyAmbient;
     appShellEl.classList.toggle('is-focus-mode', focusActive);
     document.body.classList.toggle('is-focus-mode', focusActive);
+    appShellEl.classList.toggle('is-waiting-lobby', lobbyActive);
+    document.body.classList.toggle('is-waiting-lobby', lobbyActive);
   }
 
   function syncHeaderVisibility() {
@@ -157,11 +230,13 @@ function initApp() {
     }
   }
 
-  function renderLeaderboardMode() {
-    mainEl.innerHTML = '<div class="leaderboard-page-wrap" data-lb-page-mount></div>';
-    const mount = mainEl.querySelector('[data-lb-page-mount]');
+  function renderLeaderboardMode(targetHost = currentStageSlot || mainEl) {
+    if (!leaderboardMountEl || !targetHost.contains(leaderboardMountEl)) {
+      targetHost.innerHTML = '<div class="leaderboard-page-wrap" data-lb-page-mount></div>';
+      leaderboardMountEl = targetHost.querySelector('[data-lb-page-mount]');
+    }
     const lb = getLeaderboardState();
-    renderLeaderboardView(mount, {
+    renderLeaderboardView(leaderboardMountEl, {
       entries: lb.entries,
       highlightEntryId: recentEntryId,
       isLoading: lb.isLoading,
@@ -177,20 +252,74 @@ function initApp() {
     nextMode,
     { autoStartSpeedrun = false, initialRoomCode = '', openRaceModal = false, openRaceTab = 'join' } = {}
   ) {
+    const prevMode = mode;
+    const slideDir = hasMountedOnce ? getModeSlideDirection(prevMode, nextMode) : null;
+
+    // Remove any leftover exiting layer from a prior rapid switch
+    mainEl.querySelectorAll('[data-page-leaving]').forEach((el) => el.remove());
+
+    let leavingSlot = null;
+    if (slideDir && currentStageSlot && currentStageSlot.parentNode === mainEl) {
+      leavingSlot = currentStageSlot;
+      leavingSlot.dataset.pageLeaving = '1';
+      leavingSlot.setAttribute('aria-hidden', 'true');
+      leavingSlot.inert = true;
+      leavingSlot.classList.remove('is-enter-from-left', 'is-enter-from-right');
+      leavingSlot.classList.add(
+        'is-leaving',
+        slideDir === 'left' ? 'is-exit-to-left' : 'is-exit-to-right'
+      );
+    } else if (currentStageSlot && currentStageSlot.parentNode === mainEl) {
+      currentStageSlot.remove();
+    }
+
     if (cleanupCurrentView) {
       cleanupCurrentView();
       cleanupCurrentView = null;
     }
     activeSpeedrunCtrl = null;
+    leaderboardMountEl = null;
     mode = nextMode;
+    hasMountedOnce = true;
+
     if (nextMode !== 'speedrun') {
       isSpeedrunActive = false;
       isFocusMode = false;
+      isLobbyAmbient = false;
     }
     syncHeaderControls();
 
+    const nextSlot = document.createElement('div');
+    nextSlot.className = 'page-stage-slot';
+    if (slideDir) {
+      nextSlot.classList.add(
+        slideDir === 'left' ? 'is-enter-from-right' : 'is-enter-from-left'
+      );
+    }
+    mainEl.appendChild(nextSlot);
+    currentStageSlot = nextSlot;
+
+    if (leavingSlot) {
+      let cleanedLeave = false;
+      const removeLeaving = () => {
+        if (cleanedLeave) return;
+        cleanedLeave = true;
+        leavingSlot.remove();
+      };
+      leavingSlot.addEventListener('animationend', removeLeaving, { once: true });
+      window.setTimeout(removeLeaving, 240);
+    }
+
+    if (slideDir) {
+      const clearEnter = () => {
+        nextSlot.classList.remove('is-enter-from-left', 'is-enter-from-right');
+      };
+      nextSlot.addEventListener('animationend', clearEnter, { once: true });
+      window.setTimeout(clearEnter, 240);
+    }
+
     if (mode === 'train') {
-      cleanupCurrentView = mountTrainMode(mainEl, {
+      cleanupCurrentView = mountTrainMode(nextSlot, {
         cipherMode,
         onResetUserData: () => {
           recentEntryId = null;
@@ -198,7 +327,7 @@ function initApp() {
         },
       });
     } else if (mode === 'speedrun') {
-      const ctrl = mountSpeedrunMode(mainEl, {
+      const ctrl = mountSpeedrunMode(nextSlot, {
         cipherMode,
         getLeaderboardState,
         onRefreshLeaderboard: refreshLeaderboard,
@@ -219,11 +348,15 @@ function initApp() {
           isFocusMode = Boolean(focus);
           syncFocusShell();
         },
+        onLobbyAmbientChange: (lobbyAmbient) => {
+          isLobbyAmbient = Boolean(lobbyAmbient);
+          syncFocusShell();
+        },
       });
       activeSpeedrunCtrl = ctrl;
       cleanupCurrentView = ctrl.destroy;
     } else {
-      renderLeaderboardMode();
+      renderLeaderboardMode(nextSlot);
     }
   }
 
@@ -258,8 +391,10 @@ function initApp() {
   });
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initApp);
-} else {
-  initApp();
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initApp);
+  } else {
+    initApp();
+  }
 }

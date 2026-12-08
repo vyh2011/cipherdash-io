@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { buildLobbySpaceSymbols, getModeSlideDirection } from '../js/app.js';
 import {
   ALPHABET,
   SPEEDRUN_MAIN_MAX_LETTERS,
@@ -529,5 +530,41 @@ test('planTop20LeaderboardMutation caps global leaderboard at 20 entries and evi
   assert.equal(overflowPlan.fitsTop20, true);
   assert.deepEqual(overflowPlan.idsToDelete, ['run-20', 'run-21', 'run-22']);
 });
+
+test('getModeSlideDirection computes rapid directional slide left/right between Train, Speedrun, and Leaderboard', () => {
+  assert.equal(getModeSlideDirection('train', 'speedrun'), 'left');
+  assert.equal(getModeSlideDirection('speedrun', 'leaderboard'), 'left');
+  assert.equal(getModeSlideDirection('train', 'leaderboard'), 'left');
+
+  assert.equal(getModeSlideDirection('leaderboard', 'speedrun'), 'right');
+  assert.equal(getModeSlideDirection('speedrun', 'train'), 'right');
+  assert.equal(getModeSlideDirection('leaderboard', 'train'), 'right');
+
+  assert.equal(getModeSlideDirection('train', 'train'), null);
+  assert.equal(getModeSlideDirection(undefined, 'train'), null);
+});
+
+test('buildLobbySpaceSymbols emits 1-26 for CipherDash.IO and Morse codes for CipherDash Morse drifting outward to edges', () => {
+  const ioSymbols = buildLobbySpaceSymbols('a1z26', 36);
+  assert.equal(ioSymbols.length, 36);
+  const ioTexts = new Set(ioSymbols.map((s) => s.text));
+  for (let n = 1; n <= 26; n++) {
+    assert.ok(ioTexts.has(String(n)), `Expected 1v1 lobby space symbols to include ${n}`);
+  }
+  for (const item of ioSymbols) {
+    const radial = Math.hypot(item.txVw, item.tyVh);
+    assert.ok(radial >= 55 && radial <= 70, `Expected radial distance to reach edges, got ${radial}`);
+    assert.ok(item.endScale > 1 && item.peakOpacity > 0 && item.peakOpacity < 0.5);
+  }
+
+  const morseSymbols = buildLobbySpaceSymbols('morse', 36);
+  assert.equal(morseSymbols.length, 36);
+  const morseSet = new Set(Object.values(MORSE_ALPHABET_MAP));
+  for (const item of morseSymbols) {
+    assert.ok(morseSet.has(item.text), `Unexpected Morse space symbol: ${item.text}`);
+  }
+  assert.equal(new Set(morseSymbols.map((s) => s.text)).size, 26);
+});
+
 
 

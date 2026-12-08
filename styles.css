@@ -190,6 +190,45 @@ body.is-focus-mode,
   animation: cipher-focus-orb-c 33s ease-in-out -19s infinite;
 }
 
+/* 1v1 Waiting Room Outer-Space Symbol Drift (behind waiting room card) */
+.lobby-space-field {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 500ms ease;
+}
+
+.app-shell.is-waiting-lobby .lobby-space-field {
+  opacity: 1;
+}
+
+.space-drift-symbol {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: rgba(147, 197, 253, 0.72);
+  text-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
+  opacity: 0;
+  user-select: none;
+  will-change: transform, opacity;
+  transform: translate3d(-50%, -50%, 0) scale(0.28);
+}
+
+.space-drift-symbol.is-morse {
+  letter-spacing: 0.1em;
+}
+
+.app-shell.is-waiting-lobby .space-drift-symbol {
+  animation: cipher-space-drift var(--dur, 18s) linear var(--delay, 0s) infinite;
+}
+
 .cipher-unselectable {
   user-select: none;
   -webkit-user-select: none;
@@ -503,11 +542,39 @@ body.is-focus-mode,
   flex: 1 1 0%;
   min-height: 0;
   overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   padding: 0.625rem 0.75rem;
 }
 
-.app-main > * {
-  animation: cipher-stage-enter 190ms cubic-bezier(0.22, 1, 0.36, 1);
+.page-stage-slot {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  will-change: transform, opacity;
+}
+
+.page-stage-slot.is-leaving {
+  pointer-events: none;
+}
+
+.page-stage-slot.is-exit-to-left {
+  animation: cipher-page-exit-left 180ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+
+.page-stage-slot.is-enter-from-right {
+  animation: cipher-page-enter-right 180ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+
+.page-stage-slot.is-exit-to-right {
+  animation: cipher-page-exit-right 180ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+
+.page-stage-slot.is-enter-from-left {
+  animation: cipher-page-enter-left 180ms cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
 }
 
 /* Shared Game Card */
@@ -4190,6 +4257,68 @@ body.is-focus-mode,
   }
 }
 
+@keyframes cipher-page-exit-left {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0.35;
+    transform: translate3d(-100%, 0, 0);
+  }
+}
+
+@keyframes cipher-page-enter-right {
+  0% {
+    opacity: 0.5;
+    transform: translate3d(100%, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cipher-page-exit-right {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0.35;
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+@keyframes cipher-page-enter-left {
+  0% {
+    opacity: 0.5;
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cipher-space-drift {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -50%, 0) scale(0.3);
+  }
+  26% {
+    opacity: var(--peak-opacity, 0.34);
+  }
+  84% {
+    opacity: var(--peak-opacity, 0.32);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(calc(-50% + var(--tx)), calc(-50% + var(--ty)), 0)
+      scale(var(--end-scale, 1.8));
+  }
+}
+
 /* Breakpoints: sm (>= 640px) */
 @media (min-width: 640px) {
   .mobile-only {
@@ -5144,8 +5273,14 @@ body.theme-morse.is-focus-mode,
   border-color: rgba(5, 46, 22, 0.18);
 }
 
+.theme-morse .space-drift-symbol {
+  color: rgba(134, 239, 172, 0.72);
+  text-shadow: 0 0 14px rgba(52, 211, 153, 0.36);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .board-burst-layer {
+  .board-burst-layer,
+  .lobby-space-field {
     display: none;
   }
   *,
