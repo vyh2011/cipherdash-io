@@ -554,7 +554,7 @@ test('buildLobbySpaceSymbols emits 1-26 for CipherDash.IO and Morse codes for Ci
   for (const item of ioSymbols) {
     const radial = Math.hypot(item.txVw, item.tyVh);
     assert.ok(radial >= 55 && radial <= 70, `Expected radial distance to reach edges, got ${radial}`);
-    assert.ok(item.endScale > 1 && item.peakOpacity > 0 && item.peakOpacity < 0.5);
+    assert.ok(item.endScale > 1 && item.peakOpacity > 0.1 && item.peakOpacity <= 0.22);
   }
 
   const morseSymbols = buildLobbySpaceSymbols('morse', 36);

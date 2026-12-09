@@ -30,12 +30,12 @@ export function getModeSlideDirection(fromMode, toMode) {
 
 const MORSE_SPACE_SYMBOLS = Object.freeze(Object.values(MORSE_ALPHABET_MAP));
 
-export function buildLobbySpaceSymbols(cipherMode = 'a1z26', count = 36) {
+export function buildLobbySpaceSymbols(cipherMode = 'a1z26', count = 56) {
   const pool =
     cipherMode === 'morse'
       ? MORSE_SPACE_SYMBOLS
       : Array.from({ length: 26 }, (_, i) => String(i + 1));
-  const total = Math.max(1, Number(count) || 36);
+  const total = Math.max(1, Number(count) || 56);
   const goldenAngle = 2.399963229728653; // radians (~137.508 deg)
   const items = [];
   for (let i = 0; i < total; i++) {
@@ -44,10 +44,10 @@ export function buildLobbySpaceSymbols(cipherMode = 'a1z26', count = 36) {
     const radiusScale = 56 + (i % 4) * 3.8; // 56..67.4 vw/vh -> cleanly reaches viewport edge
     const txVw = Math.round(Math.cos(angle) * radiusScale * 100) / 100;
     const tyVh = Math.round(Math.sin(angle) * radiusScale * 100) / 100;
-    const durationSec = Math.round((15.5 + (i % 6) * 1.85) * 100) / 100;
+    const durationSec = Math.round((11.5 + (i % 6) * 1.4) * 100) / 100;
     const delaySec = Math.round(-((i / total) * durationSec) * 100) / 100;
     const endScale = Math.round((1.38 + (i % 5) * 0.16) * 100) / 100;
-    const peakOpacity = Math.round((0.22 + (i % 4) * 0.045) * 100) / 100;
+    const peakOpacity = Math.round(((0.22 + (i % 4) * 0.045) / 2) * 1000) / 1000;
     const fontSizeRem = Math.round((0.95 + (i % 3) * 0.18) * 100) / 100;
     items.push({
       text: pool[symbolIdx],
@@ -93,7 +93,7 @@ function initApp() {
   const navButtons = Array.from(document.querySelectorAll('[data-nav-mode]'));
 
   if (spaceFieldEl) {
-    const driftItems = buildLobbySpaceSymbols(cipherMode, 36);
+    const driftItems = buildLobbySpaceSymbols(cipherMode, 56);
     spaceFieldEl.innerHTML = driftItems
       .map(
         (item) => `

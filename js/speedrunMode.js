@@ -198,6 +198,7 @@ export function mountSpeedrunMode(
   `;
 
   const el = {
+    root: container.querySelector('.speedrun-root'),
     arena: container.querySelector('[data-sr-arena]'),
     stopwatchHeader: container.querySelector('[data-sr-stopwatch-header]'),
     bars: container.querySelector('[data-sr-bars]'),
@@ -497,6 +498,7 @@ export function mountSpeedrunMode(
       state.stage === 'RUNNING' &&
       Boolean(state.room?.opponent && state.room.opponent.finishedMs !== null);
 
+    el.root?.classList.toggle('is-lobby-stage', state.stage === 'ROOM_LOBBY');
     el.arena.classList.toggle('is-compact', !isExpandedStage);
     el.arena.classList.toggle('is-expanded', isExpandedStage);
     el.arena.classList.toggle('is-lobby', state.stage === 'ROOM_LOBBY');
@@ -1273,18 +1275,6 @@ export function mountSpeedrunMode(
                     <div class="race-modal-form-card">
                       <div class="race-modal-fields-grid">
                         <div class="race-modal-field">
-                          <label for="sr-modal-name-join" class="race-modal-field-label">Your Racer Name</label>
-                          <input
-                            id="sr-modal-name-join"
-                            type="text"
-                            maxlength="24"
-                            value="${escapeHtml(state.playerName)}"
-                            placeholder="Enter your racer name (optional)"
-                            class="text-input race-modal-input"
-                            data-sr-race-name
-                          />
-                        </div>
-                        <div class="race-modal-field">
                           <label for="sr-modal-code-join" class="race-modal-field-label">Room Code</label>
                           <input
                             id="sr-modal-code-join"
@@ -1296,6 +1286,18 @@ export function mountSpeedrunMode(
                             spellcheck="false"
                             class="text-input race-modal-input race-modal-code-input font-mono"
                             data-sr-join-code
+                          />
+                        </div>
+                        <div class="race-modal-field">
+                          <label for="sr-modal-name-join" class="race-modal-field-label">Your Racer Name</label>
+                          <input
+                            id="sr-modal-name-join"
+                            type="text"
+                            maxlength="24"
+                            value="${escapeHtml(state.playerName)}"
+                            placeholder="Enter your racer name (optional)"
+                            class="text-input race-modal-input"
+                            data-sr-race-name
                           />
                         </div>
                       </div>
