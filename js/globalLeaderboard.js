@@ -10,7 +10,8 @@ const FIREBASE_FIRESTORE_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/fireb
 const LEADERBOARD_COLLECTION = 'leaderboard_entries';
 const MORSE_LEADERBOARD_COLLECTION = 'morse_leaderboard_entries';
 const USER_PROFILES_COLLECTION = 'user_profiles';
-export const MAX_LEADERBOARD_ENTRIES = 20;
+export const MAX_LEADERBOARD_ENTRIES = 50;
+export const MIN_LEADERBOARD_ACCURACY = 50;
 
 export function getLeaderboardCollection(cipherMode = 'a1z26') {
   return cipherMode === 'morse' ? MORSE_LEADERBOARD_COLLECTION : LEADERBOARD_COLLECTION;
@@ -25,44 +26,6 @@ export function sortLeaderboardEntries(entries = []) {
     if (timeA !== timeB) return timeA - timeB;
     return String(a?.id || '').localeCompare(String(b?.id || ''));
   });
-}
-
-export function planTop20LeaderboardMutation(
-  existingEntries = [],
-  candidateElapsedMs,
-  maxEntries = MAX_LEADERBOARD_ENTRIES
-) {
-  const sorted = sortLeaderboardEntries(existingEntries);
-  const limit = Math.max(1, Number(maxEntries) || MAX_LEADERBOARD_ENTRIES);
-  if (sorted.length < limit) {
-    return {
-      fitsTop20: true,
-      cutoffMs: null,
-      keptBeforeInsert: sorted,
-      idsToDelete: [],
-    };
-  }
-  const cutoffMs = Number(sorted[limit - 1]?.elapsedMs) || 0;
-  if (Number(candidateElapsedMs) >= cutoffMs) {
-    return {
-      fitsTop20: false,
-      cutoffMs,
-      keptBeforeInsert: sorted.slice(0, limit),
-      idsToDelete: sorted
-        .slice(limit)
-        .map((e) => e?.id)
-        .filter(Boolean),
-    };
-  }
-  return {
-    fitsTop20: true,
-    cutoffMs,
-    keptBeforeInsert: sorted.slice(0, limit - 1),
-    idsToDelete: sorted
-      .slice(limit - 1)
-      .map((e) => e?.id)
-      .filter(Boolean),
-  };
 }
 
 export const OperationType = Object.freeze({
@@ -145,10 +108,14 @@ export function sanitizeLeaderboardPayload({
     throw new Error(`Global leaderboard requires an exact ${SPEEDRUN_TOTAL_LETTERS}-letter speedrun.`);
   }
 
-  const rawAccuracy = Number(accuracy);
-  const cleanAccuracy = Number.isFinite(rawAccuracy)
-    ? Math.max(1, Math.min(100, Math.round(rawAccuracy * 10) / 10))
-    : 100;
+  const rawAccuracy = accuracy === undefined || accuracy === null ? 100 : Number(accuracy);
+  if (!Number.isFinite(rawAccuracy)) {
+    throw new Error('Invalid accuracy value.');
+  }
+  const cleanAccuracy = Math.min(100, Math.round(rawAccuracy * 10) / 10);
+  if (cleanAccuracy < MIN_LEADERBOARD_ACCURACY) {
+    throw new Error(`Global leaderboard requires at least ${MIN_LEADERBOARD_ACCURACY}% accuracy.`);
+  }
   // Speed strictly reflects 80 A-Z letters per second (never counting spaces)
   const charsPerSec = Math.max(
     0.01,
@@ -349,7 +316,7 @@ async function fetchAllNormalizedEntries(db, firestoreMod, collectionName) {
   const q = firestoreMod.query(
     firestoreMod.collection(db, collectionName),
     firestoreMod.where('isPublic', '==', true),
-    firestoreMod.limit(300)
+    firestoreMod.limit(1000)
   );
   const snap = await firestoreMod.getDocs(q);
   return sortLeaderboardEntries(
@@ -360,17 +327,17 @@ async function fetchAllNormalizedEntries(db, firestoreMod, collectionName) {
 }
 
 export async function fetchGlobalLeaderboardEntries(
-  maxEntries = MAX_LEADERBOARD_ENTRIES,
+  maxEntries = null,
   cipherMode = 'a1z26'
 ) {
   const { auth, db, firestoreMod } = await getFirebaseRuntime();
   const collectionName = getLeaderboardCollection(cipherMode);
-  const cappedLimit = Math.min(
-    MAX_LEADERBOARD_ENTRIES,
-    Math.max(1, Number(maxEntries) || MAX_LEADERBOARD_ENTRIES)
-  );
   try {
     const entries = await fetchAllNormalizedEntries(db, firestoreMod, collectionName);
+    if (maxEntries === null || maxEntries === undefined) {
+      return entries;
+    }
+    const cappedLimit = Math.max(1, Number(maxEntries) || MAX_LEADERBOARD_ENTRIES);
     return entries.slice(0, cappedLimit);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, collectionName, auth);
@@ -414,78 +381,41 @@ export async function submitGlobalLeaderboardScore({
   });
 
   const collectionName = getLeaderboardCollection(cipherMode);
-  let existingEntries = [];
-  try {
-    existingEntries = await fetchAllNormalizedEntries(db, firestoreMod, collectionName);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.LIST, collectionName, auth);
-  }
-
-  const plan = planTop20LeaderboardMutation(
-    existingEntries,
-    payload.elapsedMs,
-    MAX_LEADERBOARD_ENTRIES
-  );
-
-  if (!plan.fitsTop20) {
-    if (plan.idsToDelete.length > 0) {
-      const cleanupBatch = firestoreMod.writeBatch(db);
-      for (const overflowId of plan.idsToDelete) {
-        cleanupBatch.delete(firestoreMod.doc(db, collectionName, overflowId));
-      }
-      try {
-        await cleanupBatch.commit();
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, collectionName, auth);
-      }
-    }
-    return {
-      madeTop20: false,
-      cutoffMs: plan.cutoffMs,
-      entry: null,
-      rank: null,
-      entries: plan.keptBeforeInsert,
-    };
-  }
-
   const entryId = makeFirestoreEntryId();
   const docPath = `${collectionName}/${entryId}`;
-  const batch = firestoreMod.writeBatch(db);
-  batch.set(firestoreMod.doc(db, collectionName, entryId), {
-    ...payload,
-    createdAt: firestoreMod.serverTimestamp(),
-  });
-  for (const displacedId of plan.idsToDelete) {
-    batch.delete(firestoreMod.doc(db, collectionName, displacedId));
-  }
 
   try {
-    await batch.commit();
+    await firestoreMod.setDoc(firestoreMod.doc(db, collectionName, entryId), {
+      ...payload,
+      createdAt: firestoreMod.serverTimestamp(),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, docPath, auth);
   }
 
-  const entries = await fetchGlobalLeaderboardEntries(MAX_LEADERBOARD_ENTRIES, cipherMode);
+  const fetchedEntries = await fetchGlobalLeaderboardEntries(null, cipherMode);
+  const fallbackEntry = {
+    id: entryId,
+    ...payload,
+    totalChars: payload.totalLetters,
+    createdAt: new Date().toISOString(),
+  };
+  const entries = fetchedEntries.some((item) => item.id === entryId)
+    ? fetchedEntries
+    : sortLeaderboardEntries([...fetchedEntries, fallbackEntry]);
+
   const rankIdx = entries.findIndex((item) => item.id === entryId);
-  const rank = rankIdx >= 0 ? rankIdx + 1 : MAX_LEADERBOARD_ENTRIES;
-  const savedEntry =
-    entries.find((item) => item.id === entryId) || {
-      id: entryId,
-      ...payload,
-      totalChars: payload.totalLetters,
-      createdAt: new Date().toISOString(),
-    };
+  const rank = rankIdx >= 0 ? rankIdx + 1 : entries.length;
+  const savedEntry = entries[rankIdx] || fallbackEntry;
 
   return {
-    madeTop20: true,
-    cutoffMs: null,
     entry: savedEntry,
     rank,
     entries,
   };
 }
 
-export async function fetchDualGlobalLeaderboards(maxEntries = MAX_LEADERBOARD_ENTRIES) {
+export async function fetchDualGlobalLeaderboards(maxEntries = null) {
   const [ioEntries, morseEntries] = await Promise.all([
     fetchGlobalLeaderboardEntries(maxEntries, 'a1z26'),
     fetchGlobalLeaderboardEntries(maxEntries, 'morse'),

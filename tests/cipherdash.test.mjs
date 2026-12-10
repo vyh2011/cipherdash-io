@@ -34,13 +34,14 @@ import {
 } from '../js/dictionary.js';
 import {
   MAX_LEADERBOARD_ENTRIES,
+  MIN_LEADERBOARD_ACCURACY,
   extractGoogleFirstName,
   getLeaderboardCollection,
-  planTop20LeaderboardMutation,
   sanitizeLeaderboardPayload,
   sanitizeLetterAvgMs,
   sortLeaderboardEntries,
 } from '../js/globalLeaderboard.js';
+import { selectLeaderboardDisplayRows } from '../js/leaderboardView.js';
 import {
   MORSE_ALPHABET_MAP,
   decodeMorse,
@@ -53,6 +54,7 @@ import {
 import {
   generateRoomCode,
   getRoomTopicPrefix,
+  isLeaderboardRunEligible,
   isRoomLeaderboardEligible,
   normalizeRoomCode,
   sanitizePlayerHandle,
@@ -344,6 +346,11 @@ test('sanitizeLeaderboardPayload enforces uid, trimmed name, time bounds, and 80
   assert.throws(() =>
     sanitizeLeaderboardPayload({ uid: 'u1', playerName: 'Ace', elapsedMs: 25000, accuracy: 100, totalLetters: 91 })
   );
+  assert.throws(() =>
+    sanitizeLeaderboardPayload({ uid: 'u1', playerName: 'Ace', elapsedMs: 25000, accuracy: 49.9 })
+  );
+  const exact50 = sanitizeLeaderboardPayload({ uid: 'u1', playerName: 'Ace', elapsedMs: 25000, accuracy: 50 });
+  assert.equal(exact50.accuracy, 50);
 });
 
 test('extractGoogleFirstName extracts non-editable first name with email fallback', () => {
@@ -500,43 +507,98 @@ test('1v1 Expert Mode defaults off (shows beginner key, excludes leaderboard) wh
   assert.equal(isRoomLeaderboardEligible({ raceMode: 'solo', selfExpertMode: true }), true);
 });
 
-test('planTop20LeaderboardMutation caps global leaderboard at 20 entries and evicts displaced entries beyond 20th place', () => {
-  assert.equal(MAX_LEADERBOARD_ENTRIES, 20);
-  const makeEntry = (idx, elapsedMs) => ({
-    id: `run-${idx}`,
-    elapsedMs,
-    createdAt: `2026-12-07T10:00:${String(idx).padStart(2, '0')}.000Z`,
+test('leaderboard keeps all runs, enforces 50% accuracy, shows Top 50 by default, and renders 5-entry context window post-run', () => {
+  assert.equal(MAX_LEADERBOARD_ENTRIES, 50);
+  assert.equal(MIN_LEADERBOARD_ACCURACY, 50);
+
+  // Eligibility: Solo or Expert 1v1 with >= 50% accuracy
+  assert.deepEqual(
+    isLeaderboardRunEligible({ raceMode: 'solo', selfExpertMode: false, accuracy: 50 }),
+    { eligible: true, roomEligible: true, accuracyEligible: true }
+  );
+  assert.deepEqual(
+    isLeaderboardRunEligible({ raceMode: 'solo', selfExpertMode: false, accuracy: 49.9 }),
+    { eligible: false, roomEligible: true, accuracyEligible: false }
+  );
+  assert.deepEqual(
+    isLeaderboardRunEligible({ raceMode: 'room', selfExpertMode: true, accuracy: 78.2 }),
+    { eligible: true, roomEligible: true, accuracyEligible: true }
+  );
+  assert.deepEqual(
+    isLeaderboardRunEligible({ raceMode: 'room', selfExpertMode: true, accuracy: 42.0 }),
+    { eligible: false, roomEligible: true, accuracyEligible: false }
+  );
+  assert.deepEqual(
+    isLeaderboardRunEligible({ raceMode: 'room', selfExpertMode: false, accuracy: 99.0 }),
+    { eligible: false, roomEligible: false, accuracyEligible: true }
+  );
+
+  const entries75 = sortLeaderboardEntries(
+    Array.from({ length: 75 }, (_, i) => ({
+      id: `run-${75 - i}`,
+      elapsedMs: 20000 + (74 - i) * 400,
+      createdAt: `2026-12-07T10:00:00.000Z`,
+    }))
+  );
+
+  // Default / pre-run view caps display at Top 50 while retaining full array in memory/Firestore
+  const top50 = selectLeaderboardDisplayRows(entries75, { maxEntries: MAX_LEADERBOARD_ENTRIES });
+  assert.equal(top50.isContextWindow, false);
+  assert.equal(top50.rows.length, 50);
+  assert.equal(top50.rows[0].rank, 1);
+  assert.equal(top50.rows[49].rank, 50);
+
+  // Post-run centered 5-entry window in the middle (#35 -> #33..#37)
+  const midWin = selectLeaderboardDisplayRows(entries75, {
+    maxEntries: MAX_LEADERBOARD_ENTRIES,
+    focusEntryId: 'run-35',
   });
+  assert.equal(midWin.isContextWindow, true);
+  assert.equal(midWin.focusRank, 35);
+  assert.deepEqual(
+    midWin.rows.map((r) => [r.rank, r.entry.id]),
+    [
+      [33, 'run-33'],
+      [34, 'run-34'],
+      [35, 'run-35'],
+      [36, 'run-36'],
+      [37, 'run-37'],
+    ]
+  );
 
-  // Fewer than 20 entries -> fits with no deletions
-  const under20 = Array.from({ length: 19 }, (_, i) => makeEntry(i + 1, 20000 + i * 500));
-  const underPlan = planTop20LeaderboardMutation(under20, 45000);
-  assert.equal(underPlan.fitsTop20, true);
-  assert.deepEqual(underPlan.idsToDelete, []);
+  // Post-run beyond #50 still centers with 2 above and 2 below (#58 -> #56..#60)
+  const deepWin = selectLeaderboardDisplayRows(entries75, {
+    maxEntries: MAX_LEADERBOARD_ENTRIES,
+    focusEntryId: 'run-58',
+  });
+  assert.equal(deepWin.isContextWindow, true);
+  assert.equal(deepWin.focusRank, 58);
+  assert.deepEqual(
+    deepWin.rows.map((r) => r.rank),
+    [56, 57, 58, 59, 60]
+  );
 
-  // Exactly 20 entries (scrambled order) -> faster run deletes 20th place
-  const exact20 = Array.from({ length: 20 }, (_, i) => makeEntry(20 - i, 20000 + (19 - i) * 500));
-  const sorted = sortLeaderboardEntries(exact20);
-  assert.equal(sorted[19].id, 'run-20');
-  assert.equal(sorted[19].elapsedMs, 29500);
+  // Edge clamping near top (#1, #2 -> #1..#5) and bottom (#74, #75 -> #71..#75)
+  assert.deepEqual(
+    selectLeaderboardDisplayRows(entries75, { focusEntryId: 'run-1' }).rows.map((r) => r.rank),
+    [1, 2, 3, 4, 5]
+  );
+  assert.deepEqual(
+    selectLeaderboardDisplayRows(entries75, { focusEntryId: 'run-2' }).rows.map((r) => r.rank),
+    [1, 2, 3, 4, 5]
+  );
+  assert.deepEqual(
+    selectLeaderboardDisplayRows(entries75, { focusEntryId: 'run-75' }).rows.map((r) => r.rank),
+    [71, 72, 73, 74, 75]
+  );
 
-  const beats20th = planTop20LeaderboardMutation(exact20, 25200);
-  assert.equal(beats20th.fitsTop20, true);
-  assert.equal(beats20th.keptBeforeInsert.length, 19);
-  assert.deepEqual(beats20th.idsToDelete, ['run-20']);
-
-  // Slower than or equal to 20th place when 20 exist -> rejected from Top 20
-  const misses20th = planTop20LeaderboardMutation(exact20, 29500);
-  assert.equal(misses20th.fitsTop20, false);
-  assert.equal(misses20th.cutoffMs, 29500);
-  assert.equal(misses20th.keptBeforeInsert.length, 20);
-  assert.deepEqual(misses20th.idsToDelete, []);
-
-  // Legacy overflow (>20 entries) -> faster run deletes all displaced entries past 20th place
-  const legacy22 = [...exact20, makeEntry(21, 30500), makeEntry(22, 32000)];
-  const overflowPlan = planTop20LeaderboardMutation(legacy22, 24000);
-  assert.equal(overflowPlan.fitsTop20, true);
-  assert.deepEqual(overflowPlan.idsToDelete, ['run-20', 'run-21', 'run-22']);
+  // Fewer than 5 entries shows all available rows cleanly
+  const smallWin = selectLeaderboardDisplayRows(entries75.slice(0, 3), { focusEntryId: 'run-2' });
+  assert.equal(smallWin.isContextWindow, true);
+  assert.deepEqual(
+    smallWin.rows.map((r) => r.rank),
+    [1, 2, 3]
+  );
 });
 
 test('getModeSlideDirection computes rapid directional slide left/right between Train, Speedrun, and Leaderboard', () => {
@@ -648,7 +710,8 @@ test('findUserLeaderboardRank and renderLevelCircleMarkup render fractional oute
   assert.equal(findUserLeaderboardRank(entries, 'u2'), 2);
   assert.equal(findUserLeaderboardRank(entries, 'u99'), null);
   assert.equal(formatLeaderboardRankText(2, 32000), '#2 Global');
-  assert.equal(formatLeaderboardRankText(null, 50000), 'Not in Top 20');
+  assert.equal(formatLeaderboardRankText(58, 50000), '#58 Global');
+  assert.equal(formatLeaderboardRankText(null, 50000), 'Unranked');
   assert.equal(formatLeaderboardRankText(null, null), '—');
 
   const withRing = renderLevelCircleMarkup({

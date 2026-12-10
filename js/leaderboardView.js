@@ -246,11 +246,50 @@ export function openRunStatsModal(entry, rank = null, cipherMode = 'a1z26') {
   dialog.querySelector('[data-lb-stats-close]')?.focus();
 }
 
+export function selectLeaderboardDisplayRows(
+  entries = [],
+  { maxEntries = 50, focusEntryId = null, beforeCount = 2, afterCount = 2 } = {}
+) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (focusEntryId) {
+    const focusIdx = list.findIndex((item) => item?.id === focusEntryId);
+    if (focusIdx >= 0) {
+      const windowSize = beforeCount + 1 + afterCount;
+      let start = 0;
+      let end = list.length;
+      if (list.length > windowSize) {
+        start = Math.max(0, Math.min(focusIdx - beforeCount, list.length - windowSize));
+        end = Math.min(list.length, start + windowSize);
+      }
+      return {
+        isContextWindow: true,
+        focusRank: focusIdx + 1,
+        rows: list.slice(start, end).map((entry, offset) => ({
+          entry,
+          rank: start + offset + 1,
+        })),
+      };
+    }
+  }
+
+  const limit = Math.max(1, Number(maxEntries) || 50);
+  return {
+    isContextWindow: false,
+    focusRank: null,
+    rows: list.slice(0, limit).map((entry, idx) => ({
+      entry,
+      rank: idx + 1,
+    })),
+  };
+}
+
 export function renderLeaderboardView(
   container,
   {
     entries = [],
     highlightEntryId = null,
+    focusEntryId = null,
+    maxEntries = 50,
     onRefresh,
     onStartSpeedrun,
     compact = false,
@@ -260,10 +299,13 @@ export function renderLeaderboardView(
   }
 ) {
   const isMorse = cipherMode === 'morse';
-  const visibleEntries = entries.slice(0, 20);
+  const { isContextWindow, focusRank, rows } = selectLeaderboardDisplayRows(entries, {
+    maxEntries,
+    focusEntryId,
+  });
 
   let bodyHtml = '';
-  if (isLoading && visibleEntries.length === 0) {
+  if (isLoading && rows.length === 0) {
     bodyHtml = `
       <div class="leaderboard-empty">
         ${ICONS.refreshCw('icon icon-spin')}
@@ -275,7 +317,7 @@ export function renderLeaderboardView(
         </p>
       </div>
     `;
-  } else if (visibleEntries.length === 0) {
+  } else if (rows.length === 0) {
     bodyHtml = `
       <div class="leaderboard-empty">
         ${ICONS.trophy('var(--blue-400)')}
@@ -288,8 +330,8 @@ export function renderLeaderboardView(
       </div>
     `;
   } else {
-    const rowsHtml = visibleEntries
-      .map((entry, idx) => {
+    const rowsHtml = rows
+      .map(({ entry, rank }, idx) => {
         const isHighlighted = highlightEntryId === entry.id;
         const formattedDate = new Date(entry.createdAt).toLocaleDateString(undefined, {
           month: 'short',
@@ -305,11 +347,12 @@ export function renderLeaderboardView(
           <tr
             class="leaderboard-clickable-row ${isHighlighted ? 'is-highlighted' : ''}"
             data-lb-row-idx="${idx}"
+            data-lb-rank="${rank}"
             tabindex="0"
             role="button"
-            aria-label="Inspect speedrun stats for ${escapeHtml(entry.playerName)}, rank ${idx + 1}"
+            aria-label="Inspect speedrun stats for ${escapeHtml(entry.playerName)}, rank ${rank}"
           >
-            <td class="col-rank tabular-nums">#${idx + 1}</td>
+            <td class="col-rank tabular-nums">#${rank}</td>
             <td class="col-player">
               ${escapeHtml(entry.playerName)}
               ${isHighlighted ? '<span style="margin-left:0.25rem;font-size:0.75rem;font-weight:700;color:var(--blue-700);">(You)</span>' : ''}
@@ -324,7 +367,10 @@ export function renderLeaderboardView(
       .join('');
 
     bodyHtml = `
-      <div class="leaderboard-table-wrap">
+      <div
+        class="leaderboard-table-wrap ${isContextWindow ? 'is-locked-window' : ''}"
+        ${isContextWindow ? 'data-lb-context-window="1"' : ''}
+      >
         <table class="leaderboard-table ${compact ? 'is-compact' : ''}">
           <thead>
             <tr>
@@ -350,13 +396,20 @@ export function renderLeaderboardView(
       ? 'Global Morse Speedrun Leaderboard'
       : 'Global Speedrun Leaderboard';
 
+  const subtitleText = isContextWindow
+    ? `Your run at Rank #${focusRank} with nearby ranks · Click any run for stats`
+    : `Top ${Math.max(1, Number(maxEntries) || 50)} · 5 balanced ${isMorse ? 'Morse ' : ''}phrases · Click any run for stats`;
+
   container.innerHTML = `
-    <section aria-label="${titleText}" class="game-card leaderboard-card">
+    <section
+      aria-label="${titleText}"
+      class="game-card leaderboard-card ${isContextWindow ? 'is-context-window' : ''}"
+    >
       <div class="leaderboard-header">
         <div style="min-width:0;">
           <h2 class="leaderboard-title">${titleText}</h2>
-          <p class="leaderboard-subtitle ${compact ? 'desktop-only' : ''}">
-            5 balanced ${isMorse ? 'Morse ' : ''}phrases · Full A–Z coverage · Click any run for stats
+          <p class="leaderboard-subtitle ${compact && !isContextWindow ? 'desktop-only' : ''}">
+            ${subtitleText}
           </p>
         </div>
         <div class="leaderboard-actions">
@@ -386,9 +439,9 @@ export function renderLeaderboardView(
   container.querySelectorAll('[data-lb-row-idx]').forEach((rowEl) => {
     const open = () => {
       const idx = Number(rowEl.dataset.lbRowIdx);
-      const entry = visibleEntries[idx];
-      if (entry) {
-        openRunStatsModal(entry, idx + 1, cipherMode);
+      const item = rows[idx];
+      if (item) {
+        openRunStatsModal(item.entry, item.rank, cipherMode);
       }
     };
     rowEl.addEventListener('click', open);

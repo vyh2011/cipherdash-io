@@ -24,7 +24,7 @@
         },
         "accuracy": {
           "type": "number",
-          "description": "Keystroke accuracy percentage (1 to 100)."
+          "description": "Keystroke accuracy percentage (50 to 100)."
         },
         "charsPerSec": {
           "type": "number",
@@ -89,7 +89,7 @@
         },
         "accuracy": {
           "type": "number",
-          "description": "Keystroke accuracy percentage (1 to 100)."
+          "description": "Keystroke accuracy percentage (50 to 100)."
         },
         "charsPerSec": {
           "type": "number",
@@ -178,13 +178,13 @@
       "schema": {
         "$ref": "#/entities/LeaderboardEntry"
       },
-      "description": "Public global A1Z26 speedrun leaderboard records sorted by fastest elapsed time and capped at top 20."
+      "description": "Public global A1Z26 speedrun leaderboard records sorted by fastest elapsed time (all >=50% accuracy entries retained; top 50 displayed)."
     },
     "/morse_leaderboard_entries/{entryId}": {
       "schema": {
         "$ref": "#/entities/MorseLeaderboardEntry"
       },
-      "description": "Public global Morse code speedrun leaderboard records sorted by fastest elapsed time and capped at top 20."
+      "description": "Public global Morse code speedrun leaderboard records sorted by fastest elapsed time (all >=50% accuracy entries retained; top 50 displayed)."
     },
     "/user_profiles/{userId}": {
       "schema": {

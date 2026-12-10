@@ -110,7 +110,7 @@ service cloud.firestore {
         && data.elapsedMs >= 100
         && data.elapsedMs <= 3600000
         && data.accuracy is number
-        && data.accuracy >= 1
+        && data.accuracy >= 50
         && data.accuracy <= 100
         && data.charsPerSec is number
         && data.charsPerSec > 0
@@ -160,10 +160,7 @@ service cloud.firestore {
         && isValidId(entryId)
         && isValidLeaderboardEntry(incoming());
       allow update: if false;
-      allow delete: if isSignedIn()
-        && isVerifiedUser()
-        && isValidId(entryId)
-        && existing().isPublic == true;
+      allow delete: if false;
     }
 
     match /morse_leaderboard_entries/{entryId} {
@@ -174,10 +171,7 @@ service cloud.firestore {
         && isValidId(entryId)
         && isValidLeaderboardEntry(incoming());
       allow update: if false;
-      allow delete: if isSignedIn()
-        && isVerifiedUser()
-        && isValidId(entryId)
-        && existing().isPublic == true;
+      allow delete: if false;
     }
 
     match /user_profiles/{userId} {

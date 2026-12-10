@@ -19,6 +19,8 @@ import {
   spawnSparkBurst,
 } from './board.js';
 import {
+  MAX_LEADERBOARD_ENTRIES,
+  MIN_LEADERBOARD_ACCURACY,
   extractGoogleFirstName,
   getCurrentGlobalUser,
   recordUserSpeedrunTime,
@@ -32,7 +34,7 @@ import {
   buildRoomInviteUrl,
   connectRaceRoom,
   generateRoomCode,
-  isRoomLeaderboardEligible,
+  isLeaderboardRunEligible,
   normalizeRoomCode,
   sanitizePlayerHandle,
   shouldShowRoomBeginnerKey,
@@ -154,8 +156,6 @@ export function mountSpeedrunMode(
     savedRank: null,
     savedPlayerName: null,
     savedEntryId: null,
-    didMissTop20: false,
-    top20CutoffMs: null,
     levelUpdateResult: null,
     levelRecordedRunKey: null,
     room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, selfExpertMode, opponent, hostAlert }
@@ -612,7 +612,14 @@ export function mountSpeedrunMode(
   function renderLeaderboardSection() {
     const showLeaderboard = state.stage === 'IDLE' || state.stage === 'COMPLETED';
     el.leaderboardSlot.classList.toggle('hidden', !showLeaderboard);
-    if (!showLeaderboard) return;
+    if (!showLeaderboard) {
+      el.leaderboardSlot.classList.remove('is-context-slot');
+      return;
+    }
+
+    const focusEntryId =
+      state.stage === 'COMPLETED' && state.savedEntryId ? state.savedEntryId : null;
+    el.leaderboardSlot.classList.toggle('is-context-slot', Boolean(focusEntryId));
 
     const lb = getLeaderboardState?.() || {
       entries: [],
@@ -624,6 +631,8 @@ export function mountSpeedrunMode(
     renderLeaderboardView(el.leaderboardSlot, {
       entries: lb.entries,
       highlightEntryId: state.savedEntryId,
+      focusEntryId,
+      maxEntries: MAX_LEADERBOARD_ENTRIES,
       isLoading: lb.isLoading,
       error: lb.error,
       onRefresh: () => onRefreshLeaderboard?.(),
@@ -1736,15 +1745,17 @@ export function mountSpeedrunMode(
       const charsPerSec = state.elapsedMs > 0 ? totalChars / (state.elapsedMs / 1000) : 0;
       const accuracyPct = getAccuracyPct();
       const isRoom = state.raceMode === 'room' && state.room;
-      const excludedInRoom = !isRoomLeaderboardEligible({
+      const eligibility = isLeaderboardRunEligible({
         raceMode: state.raceMode,
         selfExpertMode: state.room?.selfExpertMode,
+        accuracy: accuracyPct,
+        minAccuracy: MIN_LEADERBOARD_ACCURACY,
       });
       const currentUser = getCurrentGlobalUser();
       const lockedFirstName = currentUser ? extractGoogleFirstName(currentUser) : null;
 
       let saveBoxHtml = '';
-      if (excludedInRoom) {
+      if (!eligibility.roomEligible) {
         saveBoxHtml = `
           <div class="save-score-box is-beginner-excluded" data-sr-expert-excluded>
             <div class="control-label">Expert Mode Disabled · Leaderboard Excluded</div>
@@ -1753,14 +1764,12 @@ export function mountSpeedrunMode(
             </p>
           </div>
         `;
-      } else if (state.didMissTop20) {
+      } else if (!eligibility.accuracyEligible) {
         saveBoxHtml = `
-          <div class="save-score-box is-beginner-excluded" data-sr-missed-top20>
-            <div class="control-label">Outside Top 20 · Not Ranked</div>
+          <div class="save-score-box is-beginner-excluded" data-sr-low-accuracy>
+            <div class="control-label">Accuracy Below ${MIN_LEADERBOARD_ACCURACY}% · Leaderboard Excluded</div>
             <p class="save-gate-copy">
-              The Global Leaderboard holds only the Top 20 fastest times${
-                state.top20CutoffMs ? ` (20th place is currently ${formatStopwatch(state.top20CutoffMs)})` : ''
-              }. Beat 20th place to claim a spot!
+              Global Leaderboard entries require at least ${MIN_LEADERBOARD_ACCURACY}% accuracy (this run finished at ${accuracyPct.toFixed(1)}%).
             </p>
           </div>
         `;
@@ -2020,18 +2029,23 @@ export function mountSpeedrunMode(
       state.stage !== 'COMPLETED' ||
       !state.session ||
       state.savedRank !== null ||
-      state.didMissTop20 ||
-      state.isSubmittingGlobal ||
-      !isRoomLeaderboardEligible({
-        raceMode: state.raceMode,
-        selfExpertMode: state.room?.selfExpertMode,
-      })
+      state.isSubmittingGlobal
     ) {
       return;
     }
 
-    const totalChars = getSessionTotalLetters();
     const accuracyPct = getAccuracyPct();
+    const eligibility = isLeaderboardRunEligible({
+      raceMode: state.raceMode,
+      selfExpertMode: state.room?.selfExpertMode,
+      accuracy: accuracyPct,
+      minAccuracy: MIN_LEADERBOARD_ACCURACY,
+    });
+    if (!eligibility.eligible) {
+      return;
+    }
+
+    const totalChars = getSessionTotalLetters();
     const letterAvgMs = computeLetterAvgMs(state.letterTimings);
     state.isSubmittingGlobal = true;
     state.saveError = null;
@@ -2048,22 +2062,6 @@ export function mountSpeedrunMode(
       });
       if (destroyed) return;
       state.isSubmittingGlobal = false;
-      if (globalRes.madeTop20 === false) {
-        state.didMissTop20 = true;
-        state.top20CutoffMs = globalRes.cutoffMs ?? null;
-        state.savedRank = null;
-        state.savedEntryId = null;
-        state.savedPlayerName = null;
-        state.saveError = null;
-        onLeaderboardUpdated?.({
-          globalEntries: globalRes.entries,
-          newId: null,
-        });
-        renderStageBody();
-        return;
-      }
-      state.didMissTop20 = false;
-      state.top20CutoffMs = null;
       state.savedRank = globalRes.rank;
       state.savedEntryId = globalRes.entry.id;
       state.savedPlayerName = globalRes.entry.playerName;
@@ -2119,8 +2117,6 @@ export function mountSpeedrunMode(
     state.savedRank = null;
     state.savedPlayerName = null;
     state.savedEntryId = null;
-    state.didMissTop20 = false;
-    state.top20CutoffMs = null;
     state.levelUpdateResult = null;
     state.levelRecordedRunKey = null;
     state.saveError = null;
@@ -2852,10 +2848,12 @@ export function mountSpeedrunMode(
           }
           if (
             getCurrentGlobalUser() &&
-            isRoomLeaderboardEligible({
+            isLeaderboardRunEligible({
               raceMode: state.raceMode,
               selfExpertMode: state.room?.selfExpertMode,
-            })
+              accuracy: getAccuracyPct(),
+              minAccuracy: MIN_LEADERBOARD_ACCURACY,
+            }).eligible
           ) {
             void saveCompletedScoreGlobally();
           }
@@ -2940,10 +2938,12 @@ export function mountSpeedrunMode(
           user &&
           state.savedRank === null &&
           !state.isSubmittingGlobal &&
-          isRoomLeaderboardEligible({
+          isLeaderboardRunEligible({
             raceMode: state.raceMode,
             selfExpertMode: state.room?.selfExpertMode,
-          })
+            accuracy: getAccuracyPct(),
+            minAccuracy: MIN_LEADERBOARD_ACCURACY,
+          }).eligible
         ) {
           void saveCompletedScoreGlobally();
         } else {

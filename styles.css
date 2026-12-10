@@ -3427,6 +3427,11 @@ body.is-waiting-lobby,
   min-height: 12.5rem;
 }
 
+.speedrun-leaderboard-slot.is-context-slot {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
 .leaderboard-card {
   display: flex;
   height: 100%;
@@ -3434,6 +3439,10 @@ body.is-waiting-lobby,
   width: 100%;
   flex-direction: column;
   padding: 0.75rem;
+}
+
+.leaderboard-card.is-context-window {
+  height: auto;
 }
 
 .leaderboard-header {
@@ -3530,6 +3539,12 @@ body.is-waiting-lobby,
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+}
+
+.leaderboard-table-wrap.is-locked-window {
+  flex: 0 0 auto;
+  overflow: visible;
+  scrollbar-gutter: auto;
 }
 
 .leaderboard-table {

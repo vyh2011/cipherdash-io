@@ -113,7 +113,7 @@ export function formatLeaderboardRankText(rank, bestMs) {
     return `#${rank} Global`;
   }
   if (isValidBestMs(bestMs)) {
-    return 'Not in Top 20';
+    return 'Unranked';
   }
   return '—';
 }

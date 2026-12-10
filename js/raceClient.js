@@ -64,6 +64,22 @@ export function isRoomLeaderboardEligible({ raceMode = 'solo', selfExpertMode = 
   return Boolean(selfExpertMode);
 }
 
+export function isLeaderboardRunEligible({
+  raceMode = 'solo',
+  selfExpertMode = false,
+  accuracy = 100,
+  minAccuracy = 50,
+} = {}) {
+  const roomEligible = isRoomLeaderboardEligible({ raceMode, selfExpertMode });
+  const accVal = Number(accuracy);
+  const accuracyEligible = Number.isFinite(accVal) && accVal >= minAccuracy;
+  return {
+    eligible: roomEligible && accuracyEligible,
+    roomEligible,
+    accuracyEligible,
+  };
+}
+
 export function shouldShowRoomBeginnerKey({ raceMode = 'solo', selfExpertMode = false } = {}) {
   return raceMode === 'room' && !Boolean(selfExpertMode);
 }

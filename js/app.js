@@ -252,6 +252,7 @@ function initApp() {
   }
 
   function paintActiveLeaderboard() {
+    if (!hasMountedOnce) return;
     if (mode === 'leaderboard') {
       renderLeaderboardMode();
     } else if (mode === 'speedrun' && activeSpeedrunCtrl) {
@@ -285,7 +286,7 @@ function initApp() {
     paintActiveLeaderboard();
     syncOpenLevelModal();
     try {
-      const { ioEntries, morseEntries } = await fetchDualGlobalLeaderboards(MAX_LEADERBOARD_ENTRIES);
+      const { ioEntries, morseEntries } = await fetchDualGlobalLeaderboards(null);
       ioLeaderboardEntries = ioEntries;
       morseLeaderboardEntries = morseEntries;
       globalLeaderboard = cipherMode === 'morse' ? morseEntries : ioEntries;
@@ -319,7 +320,8 @@ function initApp() {
     }
   }
 
-  function renderLeaderboardMode(targetHost = currentStageSlot || mainEl) {
+  function renderLeaderboardMode(targetHost = currentStageSlot) {
+    if (!targetHost) return;
     if (!leaderboardMountEl || !targetHost.contains(leaderboardMountEl)) {
       targetHost.innerHTML = `
         <div class="leaderboard-page-wrap">
@@ -349,6 +351,7 @@ function initApp() {
     renderLeaderboardView(leaderboardMountEl, {
       entries: lb.entries,
       highlightEntryId: recentEntryId,
+      maxEntries: MAX_LEADERBOARD_ENTRIES,
       isLoading: lb.isLoading,
       error: lb.error,
       onRefresh: refreshLeaderboard,
