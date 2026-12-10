@@ -21,10 +21,12 @@ import {
 import {
   extractGoogleFirstName,
   getCurrentGlobalUser,
+  recordUserSpeedrunTime,
   submitGlobalLeaderboardScore,
 } from './globalLeaderboard.js';
 import { ICONS } from './icons.js';
 import { renderLeaderboardView } from './leaderboardView.js';
+import { playLevelUpCelebration, renderLevelCircleMarkup } from './levelSystem.js';
 import { letterToMorse, parseMorseWords } from './morse.js';
 import {
   buildRoomInviteUrl,
@@ -99,6 +101,8 @@ export function mountSpeedrunMode(
   {
     cipherMode = 'a1z26',
     getLeaderboardState,
+    getPlayerLevelSummary,
+    onUserProfileUpdated,
     onRefreshLeaderboard,
     onLeaderboardUpdated,
     autoStart = false,
@@ -152,6 +156,8 @@ export function mountSpeedrunMode(
     savedEntryId: null,
     didMissTop20: false,
     top20CutoffMs: null,
+    levelUpdateResult: null,
+    levelRecordedRunKey: null,
     room: null, // { code, role, status, raceId, countdownSeconds, copiedKind, selfExpertMode, opponent, hostAlert }
   };
 
@@ -1849,6 +1855,47 @@ export function mountSpeedrunMode(
                 </div>
               </div>
 
+              ${
+                currentUser
+                  ? (() => {
+                      const lvSummary = state.levelUpdateResult?.summary || getPlayerLevelSummary?.() || null;
+                      if (!lvSummary) return '';
+                      const didLevelUp = Boolean(state.levelUpdateResult?.leveledUp);
+                      const didNewBest = Boolean(state.levelUpdateResult?.isNewVersionBest);
+                      const pctToNext = Math.round((lvSummary.progressFraction || 0) * 100);
+                      return `
+                        <div class="completed-level-banner ${didLevelUp ? 'is-level-up' : ''}" data-testid="completed-level-banner">
+                          ${renderLevelCircleMarkup({
+                            flooredLevel: lvSummary.flooredLevel,
+                            progressFraction: lvSummary.progressFraction,
+                            showRing: true,
+                            size: 'md',
+                          })}
+                          <div class="completed-level-copy">
+                            <div class="completed-level-top">
+                              ${
+                                didLevelUp
+                                  ? '<span class="completed-levelup-tag" data-testid="completed-levelup-tag">Level Up!</span>'
+                                  : didNewBest
+                                    ? `<span class="completed-newbest-tag">New ${isMorse ? 'Morse' : '.IO'} Best!</span>`
+                                    : ''
+                              }
+                              <span class="completed-level-current tabular-nums" data-testid="completed-level-value">Level ${lvSummary.flooredLevel}</span>
+                            </div>
+                            <div class="completed-level-meta tabular-nums">
+                              ${
+                                lvSummary.flooredLevel >= 100
+                                  ? 'Maximum Level Reached'
+                                  : `${pctToNext}% toward Level ${lvSummary.nextLevel}`
+                              }
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    })()
+                  : ''
+              }
+
               ${saveBoxHtml}
 
               <div style="margin-top:0.625rem;display:flex;flex-wrap:wrap;gap:0.5rem;">
@@ -1931,6 +1978,39 @@ export function mountSpeedrunMode(
       el.body.querySelector('[data-sr-retry-global]')?.addEventListener('click', () => {
         void saveCompletedScoreGlobally();
       });
+    }
+  }
+
+  async function recordLevelForCompletedRun() {
+    if (destroyed || state.stage !== 'COMPLETED' || !state.session) return;
+    const user = getCurrentGlobalUser();
+    if (!user) return;
+    const runKey = `${user.uid}:${state.session.runId || Math.round(state.elapsedMs)}`;
+    if (state.levelRecordedRunKey === runKey) return;
+    state.levelRecordedRunKey = runKey;
+
+    try {
+      const res = await recordUserSpeedrunTime({
+        cipherMode,
+        elapsedMs: Math.round(state.elapsedMs),
+      });
+      if (destroyed || state.stage !== 'COMPLETED' || state.levelRecordedRunKey !== runKey) {
+        return;
+      }
+      state.levelUpdateResult = res;
+      onUserProfileUpdated?.(res);
+      renderStageBody();
+      if (res?.leveledUp) {
+        playLevelUpCelebration({
+          prevFlooredLevel: res.prevFlooredLevel,
+          newFlooredLevel: res.newFlooredLevel,
+          progressFraction: res.summary.progressFraction,
+        });
+      }
+    } catch {
+      if (state.levelRecordedRunKey === runKey) {
+        state.levelRecordedRunKey = null;
+      }
     }
   }
 
@@ -2041,6 +2121,8 @@ export function mountSpeedrunMode(
     state.savedEntryId = null;
     state.didMissTop20 = false;
     state.top20CutoffMs = null;
+    state.levelUpdateResult = null;
+    state.levelRecordedRunKey = null;
     state.saveError = null;
   }
 
@@ -2765,6 +2847,9 @@ export function mountSpeedrunMode(
             });
           }
           renderStageBody();
+          if (getCurrentGlobalUser()) {
+            void recordLevelForCompletedRun();
+          }
           if (
             getCurrentGlobalUser() &&
             isRoomLeaderboardEligible({
@@ -2848,6 +2933,9 @@ export function mountSpeedrunMode(
     },
     onAuthChanged: (user) => {
       if (state.stage === 'COMPLETED') {
+        if (user) {
+          void recordLevelForCompletedRun();
+        }
         if (
           user &&
           state.savedRank === null &&

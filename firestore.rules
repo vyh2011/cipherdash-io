@@ -26,8 +26,16 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
     function isValidTimingValue(v) {
       return v is int && v >= 1 && v <= 60000;
+    }
+
+    function isValidBestTimeMs(v) {
+      return v is int && v >= 100 && v <= 3600000;
     }
 
     function isValidLetterTimings(m) {
@@ -117,6 +125,33 @@ service cloud.firestore {
         && (!('letterAvgMs' in data) || isValidLetterTimings(data.letterAvgMs));
     }
 
+    function isValidUserProfile(data) {
+      let keys = data.keys().toSet();
+      return keys.hasAll(['uid', 'highestLevel', 'createdAt', 'updatedAt'])
+        && keys.hasOnly(['uid', 'bestIoMs', 'bestMorseMs', 'highestLevel', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.highestLevel is number
+        && data.highestLevel >= 1
+        && data.highestLevel <= 100
+        && (!('bestIoMs' in data) || data.bestIoMs == null || isValidBestTimeMs(data.bestIoMs))
+        && (!('bestMorseMs' in data) || data.bestMorseMs == null || isValidBestTimeMs(data.bestMorseMs))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isMonotonicBestUpdate() {
+      let prevIo = ('bestIoMs' in existing()) ? existing().bestIoMs : null;
+      let nextIo = ('bestIoMs' in incoming()) ? incoming().bestIoMs : null;
+      let prevMorse = ('bestMorseMs' in existing()) ? existing().bestMorseMs : null;
+      let nextMorse = ('bestMorseMs' in incoming()) ? incoming().bestMorseMs : null;
+      return (prevIo == null || (nextIo is int && nextIo <= prevIo))
+        && (prevMorse == null || (nextMorse is int && nextMorse <= prevMorse))
+        && incoming().highestLevel >= existing().highestLevel;
+    }
+
     match /leaderboard_entries/{entryId} {
       allow get: if isValidId(entryId) && existing().isPublic == true;
       allow list: if existing().isPublic == true;
@@ -143,6 +178,35 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidId(entryId)
         && existing().isPublic == true;
+    }
+
+    match /user_profiles/{userId} {
+      allow get: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'bestIoMs',
+          'bestMorseMs',
+          'highestLevel',
+          'updatedAt'
+        ])
+        && isMonotonicBestUpdate();
+      allow delete: if false;
     }
   }
 }

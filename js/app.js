@@ -1,12 +1,19 @@
 import {
   MAX_LEADERBOARD_ENTRIES,
-  fetchGlobalLeaderboardEntries,
+  fetchDualGlobalLeaderboards,
+  fetchOrCreateUserProfile,
   getCurrentGlobalUser,
   initGlobalLeaderboard,
   onGlobalAuthChange,
   signInWithGoogleForLeaderboard,
 } from './globalLeaderboard.js';
 import { renderLeaderboardView } from './leaderboardView.js';
+import {
+  computePlayerLevelSummary,
+  openLevelDetailsModal,
+  renderLevelCircleMarkup,
+  renderLevelDetailsPanelHtml,
+} from './levelSystem.js';
 import { MORSE_ALPHABET_MAP } from './morse.js';
 import { normalizeRoomCode } from './raceClient.js';
 import { mountSpeedrunMode } from './speedrunMode.js';
@@ -87,6 +94,7 @@ function initApp() {
   const mainEl = document.getElementById('app-main');
   const spaceFieldEl = document.querySelector('[data-lobby-space-field]');
   const brandBtn = document.getElementById('brand-home-btn');
+  const levelBtn = document.getElementById('header-level-btn');
   const ctaWrap = document.getElementById('header-cta-wrap');
   const signInBtn = document.getElementById('header-signin-btn');
   const ctaBtn = document.getElementById('header-cta-btn');
@@ -113,17 +121,73 @@ function initApp() {
   let isFocusMode = false;
   let isLobbyAmbient = false;
 
+  let ioLeaderboardEntries = [];
+  let morseLeaderboardEntries = [];
   let globalLeaderboard = [];
   let isGlobalLoading = true;
   let globalError = null;
   let isSignInPending = false;
   let currentUser = getCurrentGlobalUser();
+  let userLevelProfile = null;
   let recentEntryId = null;
 
   let cleanupCurrentView = null;
   let activeSpeedrunCtrl = null;
   let currentStageSlot = null;
   let leaderboardMountEl = null;
+  let leaderboardLevelBoxEl = null;
+  let activeLevelModalCtrl = null;
+
+  function getPlayerLevelSummary() {
+    if (userLevelProfile) return userLevelProfile;
+    return computePlayerLevelSummary({ bestIoMs: null, bestMorseMs: null });
+  }
+
+  function getLevelPanelProps() {
+    return {
+      summary: getPlayerLevelSummary(),
+      ioEntries: ioLeaderboardEntries,
+      morseEntries: morseLeaderboardEntries,
+      uid: currentUser?.uid ?? null,
+      playerName: currentUser?.firstName || '',
+      isLeaderboardLoading: isGlobalLoading,
+    };
+  }
+
+  function syncOpenLevelModal() {
+    if (!activeLevelModalCtrl?.isOpen?.()) return;
+    activeLevelModalCtrl.update(getLevelPanelProps());
+  }
+
+  function syncHeaderLevelBadge() {
+    if (!levelBtn) return;
+    if (!currentUser) {
+      levelBtn.classList.add('hidden');
+      levelBtn.setAttribute('aria-hidden', 'true');
+      levelBtn.disabled = true;
+      levelBtn.innerHTML = '';
+      if (activeLevelModalCtrl?.isOpen?.()) {
+        activeLevelModalCtrl.close();
+        activeLevelModalCtrl = null;
+      }
+      return;
+    }
+
+    const summary = getPlayerLevelSummary();
+    levelBtn.innerHTML = renderLevelCircleMarkup({
+      flooredLevel: summary.flooredLevel,
+      progressFraction: summary.progressFraction,
+      showRing: true,
+      size: 'sm',
+    });
+    levelBtn.classList.remove('hidden');
+    levelBtn.removeAttribute('aria-hidden');
+    levelBtn.disabled = false;
+    levelBtn.setAttribute(
+      'aria-label',
+      `Level ${summary.flooredLevel} — View player level and best times`
+    );
+  }
 
   function syncFocusShell() {
     const focusActive = mode === 'speedrun' && isFocusMode;
@@ -174,6 +238,7 @@ function initApp() {
     } else {
       ctaWrap?.removeAttribute('aria-hidden');
     }
+    syncHeaderLevelBadge();
     syncHeaderVisibility();
   }
 
@@ -194,19 +259,43 @@ function initApp() {
     }
   }
 
+  async function refreshUserProfile() {
+    if (!currentUser) {
+      userLevelProfile = null;
+      syncHeaderLevelBadge();
+      syncOpenLevelModal();
+      paintActiveLeaderboard();
+      return;
+    }
+    try {
+      const profile = await fetchOrCreateUserProfile();
+      if (!currentUser || !profile || profile.uid !== currentUser.uid) return;
+      userLevelProfile = profile;
+      syncHeaderLevelBadge();
+      syncOpenLevelModal();
+      paintActiveLeaderboard();
+    } catch {
+      // ignore transient fetch issues; local fallback stays Level 1 until synced
+    }
+  }
+
   async function refreshGlobalLeaderboard() {
     isGlobalLoading = true;
     globalError = null;
     paintActiveLeaderboard();
+    syncOpenLevelModal();
     try {
-      const entries = await fetchGlobalLeaderboardEntries(MAX_LEADERBOARD_ENTRIES, cipherMode);
-      globalLeaderboard = entries;
+      const { ioEntries, morseEntries } = await fetchDualGlobalLeaderboards(MAX_LEADERBOARD_ENTRIES);
+      ioLeaderboardEntries = ioEntries;
+      morseLeaderboardEntries = morseEntries;
+      globalLeaderboard = cipherMode === 'morse' ? morseEntries : ioEntries;
       globalError = null;
     } catch {
       globalError = 'Could not reach the global leaderboard right now.';
     } finally {
       isGlobalLoading = false;
       paintActiveLeaderboard();
+      syncOpenLevelModal();
     }
   }
 
@@ -232,9 +321,30 @@ function initApp() {
 
   function renderLeaderboardMode(targetHost = currentStageSlot || mainEl) {
     if (!leaderboardMountEl || !targetHost.contains(leaderboardMountEl)) {
-      targetHost.innerHTML = '<div class="leaderboard-page-wrap" data-lb-page-mount></div>';
+      targetHost.innerHTML = `
+        <div class="leaderboard-page-wrap">
+          <section
+            aria-label="Player Level & Personal Bests"
+            class="game-card leaderboard-level-card hidden"
+            data-lb-level-card
+          ></section>
+          <div class="leaderboard-main-slot" data-lb-page-mount></div>
+        </div>
+      `;
+      leaderboardLevelBoxEl = targetHost.querySelector('[data-lb-level-card]');
       leaderboardMountEl = targetHost.querySelector('[data-lb-page-mount]');
     }
+
+    if (leaderboardLevelBoxEl) {
+      const showLevelBox = Boolean(currentUser);
+      leaderboardLevelBoxEl.classList.toggle('hidden', !showLevelBox);
+      if (showLevelBox) {
+        leaderboardLevelBoxEl.innerHTML = renderLevelDetailsPanelHtml(getLevelPanelProps());
+      } else {
+        leaderboardLevelBoxEl.innerHTML = '';
+      }
+    }
+
     const lb = getLeaderboardState();
     renderLeaderboardView(leaderboardMountEl, {
       entries: lb.entries,
@@ -279,6 +389,7 @@ function initApp() {
     }
     activeSpeedrunCtrl = null;
     leaderboardMountEl = null;
+    leaderboardLevelBoxEl = null;
     mode = nextMode;
     hasMountedOnce = true;
 
@@ -330,10 +441,27 @@ function initApp() {
       const ctrl = mountSpeedrunMode(nextSlot, {
         cipherMode,
         getLeaderboardState,
+        getPlayerLevelSummary,
+        onUserProfileUpdated: (res) => {
+          if (res?.summary) {
+            userLevelProfile = { uid: res.uid, ...res.summary };
+            syncHeaderLevelBadge();
+            syncOpenLevelModal();
+            paintActiveLeaderboard();
+          }
+        },
         onRefreshLeaderboard: refreshLeaderboard,
         onLeaderboardUpdated: ({ globalEntries, newId }) => {
-          if (Array.isArray(globalEntries)) globalLeaderboard = globalEntries;
+          if (Array.isArray(globalEntries)) {
+            globalLeaderboard = globalEntries;
+            if (cipherMode === 'morse') {
+              morseLeaderboardEntries = globalEntries;
+            } else {
+              ioLeaderboardEntries = globalEntries;
+            }
+          }
           if (newId) recentEntryId = newId;
+          syncOpenLevelModal();
           paintActiveLeaderboard();
         },
         autoStart: autoStartSpeedrun,
@@ -362,6 +490,15 @@ function initApp() {
 
   brandBtn.addEventListener('click', () => setMode('train'));
 
+  levelBtn?.addEventListener('click', () => {
+    if (!currentUser) return;
+    activeLevelModalCtrl = openLevelDetailsModal(getLevelPanelProps());
+    void refreshUserProfile();
+    if (!isGlobalLoading && (ioLeaderboardEntries.length === 0 || morseLeaderboardEntries.length === 0)) {
+      void refreshGlobalLeaderboard();
+    }
+  });
+
   navButtons.forEach((btn) => {
     btn.addEventListener('click', () => setMode(btn.dataset.navMode));
   });
@@ -376,14 +513,25 @@ function initApp() {
 
   onGlobalAuthChange((user) => {
     currentUser = user;
+    if (!user) {
+      userLevelProfile = null;
+    }
     syncHeaderControls();
+    if (user) {
+      void refreshUserProfile();
+    }
     if (activeSpeedrunCtrl) {
       activeSpeedrunCtrl.onAuthChanged?.(user);
     }
     paintActiveLeaderboard();
   });
 
-  void initGlobalLeaderboard().then(() => refreshGlobalLeaderboard());
+  void initGlobalLeaderboard().then(() => {
+    void refreshGlobalLeaderboard();
+    if (currentUser) {
+      void refreshUserProfile();
+    }
+  });
 
   setMode(initial.mode, {
     autoStartSpeedrun: initial.autostart,
@@ -398,3 +546,4 @@ if (typeof document !== 'undefined') {
     initApp();
   }
 }
+

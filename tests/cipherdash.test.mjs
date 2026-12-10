@@ -60,6 +60,14 @@ import {
   validateRemoteRacePhrases,
 } from '../js/raceClient.js';
 import {
+  calculateLevelFromMs,
+  computePlayerLevelSummary,
+  evaluateProfileRecordUpdate,
+  findUserLeaderboardRank,
+  formatLeaderboardRankText,
+  renderLevelCircleMarkup,
+} from '../js/levelSystem.js';
+import {
   repairOrSynthesizeSpeedrunPhrases,
   synthesizeSpeedrunPhrases,
   synthesizeTrainPhrases,
@@ -565,6 +573,104 @@ test('buildLobbySpaceSymbols emits 1-26 for CipherDash.IO and Morse codes for Ci
   }
   assert.equal(new Set(morseSymbols.map((s) => s.text)).size, 26);
 });
+
+test('calculateLevelFromMs and computePlayerLevelSummary implement y = 1 + 99*(1 - x/300)^3.1518 and take highest level across .IO & Morse', () => {
+  // Fresh account with no best times -> minimum level 1
+  assert.equal(calculateLevelFromMs(null), 1);
+  assert.equal(calculateLevelFromMs(300000), 1);
+  assert.equal(calculateLevelFromMs(420000), 1);
+
+  const emptySummary = computePlayerLevelSummary({ bestIoMs: null, bestMorseMs: null });
+  assert.equal(emptySummary.highestLevel, 1);
+  assert.equal(emptySummary.flooredLevel, 1);
+  assert.equal(emptySummary.nextLevel, 2);
+  assert.equal(emptySummary.progressFraction, 0);
+
+  // Millisecond precision: 102.345s
+  const ms = 102345;
+  const expected = 1 + 99 * Math.pow(1 - 102.345 / 300, 3.1518);
+  assert.ok(Math.abs(calculateLevelFromMs(ms) - expected) < 1e-12);
+  assert.ok(calculateLevelFromMs(100) < 100);
+
+  // Shared highest level across .IO and Morse
+  const crossSummary = computePlayerLevelSummary({
+    bestIoMs: 120000, // slower
+    bestMorseMs: 65432, // faster -> higher level
+  });
+  assert.ok(crossSummary.morseLevel > crossSummary.ioLevel);
+  assert.equal(crossSummary.highestLevel, crossSummary.morseLevel);
+  assert.equal(crossSummary.flooredLevel, Math.floor(crossSummary.morseLevel));
+  assert.equal(crossSummary.dominantMode, 'morse');
+});
+
+test('evaluateProfileRecordUpdate only updates fastest per-version time and detects integer level ups', () => {
+  // First .IO run beats nothing -> updates bestIoMs and levels up from 1
+  const firstRun = evaluateProfileRecordUpdate(
+    { bestIoMs: null, bestMorseMs: null },
+    { cipherMode: 'a1z26', elapsedMs: 120000 }
+  );
+  assert.equal(firstRun.changed, true);
+  assert.equal(firstRun.isNewVersionBest, true);
+  assert.equal(firstRun.prevFlooredLevel, 1);
+  assert.ok(firstRun.newFlooredLevel > 1);
+  assert.equal(firstRun.leveledUp, true);
+  assert.equal(firstRun.summary.bestIoMs, 120000);
+  assert.equal(firstRun.summary.bestMorseMs, null);
+
+  // Slower .IO run does not change record or trigger level up
+  const slowerRun = evaluateProfileRecordUpdate(
+    { bestIoMs: 120000, bestMorseMs: null },
+    { cipherMode: 'a1z26', elapsedMs: 140000 }
+  );
+  assert.equal(slowerRun.changed, false);
+  assert.equal(slowerRun.isNewVersionBest, false);
+  assert.equal(slowerRun.leveledUp, false);
+  assert.equal(slowerRun.summary.bestIoMs, 120000);
+
+  // Morse run faster than null updates bestMorseMs, but if slower than .IO level, overall level stays .IO's highest
+  const slowerMorse = evaluateProfileRecordUpdate(
+    { bestIoMs: 60000, bestMorseMs: null },
+    { cipherMode: 'morse', elapsedMs: 180000 }
+  );
+  assert.equal(slowerMorse.changed, true);
+  assert.equal(slowerMorse.isNewVersionBest, true);
+  assert.equal(slowerMorse.summary.bestMorseMs, 180000);
+  assert.equal(slowerMorse.summary.bestIoMs, 60000);
+  assert.equal(slowerMorse.leveledUp, false);
+  assert.equal(slowerMorse.newFlooredLevel, Math.floor(calculateLevelFromMs(60000)));
+});
+
+test('findUserLeaderboardRank and renderLevelCircleMarkup render fractional outer ring cleanly', () => {
+  const entries = [
+    { id: '1', uid: 'u1', elapsedMs: 25000 },
+    { id: '2', uid: 'u2', elapsedMs: 32000 },
+  ];
+  assert.equal(findUserLeaderboardRank(entries, 'u2'), 2);
+  assert.equal(findUserLeaderboardRank(entries, 'u99'), null);
+  assert.equal(formatLeaderboardRankText(2, 32000), '#2 Global');
+  assert.equal(formatLeaderboardRankText(null, 50000), 'Not in Top 20');
+  assert.equal(formatLeaderboardRankText(null, null), '—');
+
+  const withRing = renderLevelCircleMarkup({
+    flooredLevel: 9,
+    progressFraction: 0.56,
+    showRing: true,
+    size: 'sm',
+  });
+  assert.match(withRing, /class="level-ring-svg"/);
+  assert.match(withRing, /rotate\(90 23 23\)/);
+  assert.match(withRing, />9</);
+
+  const withoutRing = renderLevelCircleMarkup({
+    flooredLevel: 9,
+    progressFraction: 0.56,
+    showRing: false,
+    size: 'lg',
+  });
+  assert.equal(/level-ring-svg/.test(withoutRing), false);
+  assert.match(withoutRing, /no-ring/);
+});
+
 
 
 

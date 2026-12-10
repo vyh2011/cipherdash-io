@@ -129,6 +129,48 @@
         "isPublic",
         "createdAt"
       ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player progression profile tracking signed-in user's fastest CipherDash.IO and CipherDash Morse completion times and highest level.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Authenticated user ID matching the document ID."
+        },
+        "bestIoMs": {
+          "type": "integer",
+          "description": "Fastest completed 80-letter CipherDash.IO speedrun or 1v1 time in milliseconds (nullable when unrecorded)."
+        },
+        "bestMorseMs": {
+          "type": "integer",
+          "description": "Fastest completed 80-letter CipherDash Morse speedrun or 1v1 time in milliseconds (nullable when unrecorded)."
+        },
+        "highestLevel": {
+          "type": "number",
+          "description": "Highest calculated level across CipherDash.IO and CipherDash Morse (1 to 100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned profile creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned profile update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "highestLevel",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -143,6 +185,12 @@
         "$ref": "#/entities/MorseLeaderboardEntry"
       },
       "description": "Public global Morse code speedrun leaderboard records sorted by fastest elapsed time and capped at top 20."
+    },
+    "/user_profiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only progression profile holding best .IO time, best Morse time, and highest level."
     }
   }
 }

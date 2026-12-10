@@ -20,3 +20,10 @@
 10. **Path Poisoning**: Writing to `leaderboard_entries/../../../admin` or 500-char ID -> `PERMISSION_DENIED`.
 11. **Score Tampering Update**: Attempting `updateDoc` to lower `elapsedMs` on an existing entry -> `PERMISSION_DENIED`.
 12. **Private Collection Scraping**: Attempting `get` or `list` on `/users/other` or `/test/connection` -> `PERMISSION_DENIED`.
+
+## 3. Player Level Profile (`/user_profiles/{userId}`) Invariants & Adversarial Checks
+1. **Owner-Only Identity Binding**: `userId == request.auth.uid`, `uid == request.auth.uid`, and `request.auth.token.email_verified == true` on `get`, `create`, and `update`; `list` and `delete` are denied to prevent enumeration or profile deletion.
+2. **Level & Best-Time Bounds**: `highestLevel` is a number in `[1, 100]`; `bestIoMs` and `bestMorseMs` are either `null` or integers in `[100, 3600000]`.
+3. **Monotonic Best-Time & Level Integrity**: On `update`, existing non-null `bestIoMs` / `bestMorseMs` may only decrease (faster time) or stay unchanged, `highestLevel` may never decrease, `uid` and `createdAt` remain immutable, `updatedAt == request.time`, and only `['bestIoMs', 'bestMorseMs', 'highestLevel', 'updatedAt']` may change.
+4. **Adversarial Rejections**: Cross-user `get`/`create`/`update`, `list` queries on `user_profiles`, ghost fields (`isAdmin: true`), `highestLevel > 100` or `< 1`, or worsening an already-recorded best time all return `PERMISSION_DENIED`.
+

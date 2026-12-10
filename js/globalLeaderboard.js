@@ -1,10 +1,15 @@
 import { ALPHABET, SPEEDRUN_TOTAL_LETTERS } from './a1z26.js';
+import {
+  computePlayerLevelSummary,
+  evaluateProfileRecordUpdate,
+} from './levelSystem.js';
 
 const FIREBASE_APP_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 const FIREBASE_AUTH_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 const FIREBASE_FIRESTORE_CDN = 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 const LEADERBOARD_COLLECTION = 'leaderboard_entries';
 const MORSE_LEADERBOARD_COLLECTION = 'morse_leaderboard_entries';
+const USER_PROFILES_COLLECTION = 'user_profiles';
 export const MAX_LEADERBOARD_ENTRIES = 20;
 
 export function getLeaderboardCollection(cipherMode = 'a1z26') {
@@ -479,3 +484,116 @@ export async function submitGlobalLeaderboardScore({
     entries,
   };
 }
+
+export async function fetchDualGlobalLeaderboards(maxEntries = MAX_LEADERBOARD_ENTRIES) {
+  const [ioEntries, morseEntries] = await Promise.all([
+    fetchGlobalLeaderboardEntries(maxEntries, 'a1z26'),
+    fetchGlobalLeaderboardEntries(maxEntries, 'morse'),
+  ]);
+  return { ioEntries, morseEntries };
+}
+
+export async function fetchOrCreateUserProfile() {
+  const { auth, db, firestoreMod } = await getFirebaseRuntime();
+  const uid = auth.currentUser?.uid;
+  if (!uid) return null;
+
+  const docPath = `${USER_PROFILES_COLLECTION}/${uid}`;
+  const docRef = firestoreMod.doc(db, USER_PROFILES_COLLECTION, uid);
+
+  let snap;
+  try {
+    snap = await firestoreMod.getDoc(docRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, docPath, auth);
+  }
+
+  if (snap && snap.exists()) {
+    const data = snap.data() || {};
+    return {
+      uid,
+      ...computePlayerLevelSummary({
+        bestIoMs: data.bestIoMs ?? null,
+        bestMorseMs: data.bestMorseMs ?? null,
+      }),
+    };
+  }
+
+  try {
+    await firestoreMod.setDoc(docRef, {
+      uid,
+      bestIoMs: null,
+      bestMorseMs: null,
+      highestLevel: 1,
+      createdAt: firestoreMod.serverTimestamp(),
+      updatedAt: firestoreMod.serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, docPath, auth);
+  }
+
+  return {
+    uid,
+    ...computePlayerLevelSummary({ bestIoMs: null, bestMorseMs: null }),
+  };
+}
+
+export async function recordUserSpeedrunTime({ cipherMode = 'a1z26', elapsedMs } = {}) {
+  const { auth, db, firestoreMod } = await getFirebaseRuntime();
+  const uid = auth.currentUser?.uid;
+  if (!uid) return null;
+
+  const cleanMs = Math.round(Number(elapsedMs));
+  if (!Number.isFinite(cleanMs) || cleanMs < 100 || cleanMs > 3600000) {
+    return null;
+  }
+
+  const docPath = `${USER_PROFILES_COLLECTION}/${uid}`;
+  const docRef = firestoreMod.doc(db, USER_PROFILES_COLLECTION, uid);
+
+  try {
+    const result = await firestoreMod.runTransaction(db, async (tx) => {
+      const snap = await tx.get(docRef);
+      const exists = snap.exists();
+      const existingData = exists ? snap.data() || {} : { bestIoMs: null, bestMorseMs: null };
+      const evaluation = evaluateProfileRecordUpdate(existingData, {
+        cipherMode,
+        elapsedMs: cleanMs,
+      });
+
+      const safeLevel = Math.max(
+        Number(existingData.highestLevel) || 1,
+        Math.min(100, evaluation.summary.highestLevel)
+      );
+
+      if (!exists) {
+        tx.set(docRef, {
+          uid,
+          bestIoMs: evaluation.summary.bestIoMs,
+          bestMorseMs: evaluation.summary.bestMorseMs,
+          highestLevel: safeLevel,
+          createdAt: firestoreMod.serverTimestamp(),
+          updatedAt: firestoreMod.serverTimestamp(),
+        });
+      } else if (evaluation.changed) {
+        tx.update(docRef, {
+          bestIoMs: evaluation.summary.bestIoMs,
+          bestMorseMs: evaluation.summary.bestMorseMs,
+          highestLevel: safeLevel,
+          updatedAt: firestoreMod.serverTimestamp(),
+        });
+      }
+
+      return {
+        uid,
+        ...evaluation,
+      };
+    });
+
+    return result;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, docPath, auth);
+    return null;
+  }
+}
+
